@@ -11,6 +11,7 @@ import webbrowser
 from pathlib import Path
 from core import ChatState,Message,TwitchClient,OverlayServer
 from speech import Speech
+from setup_model import install_model, model_ready, SOURCES, ARCHIVE
 import updater
 
 ROOT=Path(__file__).resolve().parent
@@ -37,6 +38,7 @@ class App:
         except (OSError,ValueError,TypeError): pass
         self.state=ChatState();self.events=queue.Queue(maxsize=100);self.chat=None;self.speech=None;self.server=None
         self.messages=[];self.last_ids=();self.hotkey_stop=threading.Event()
+        self.model_events=queue.SimpleQueue();self.model_busy=False;self.model_stop=threading.Event()
         self.update_events=queue.SimpleQueue();self.update_stop=threading.Event();self.update_busy=False;self.update_info=None;self.closing=False
         self.version=updater.local_version()
         if self.cfg['low_priority']: priority()
@@ -48,7 +50,7 @@ class App:
         root.title(f'ЧатЛовец {self.version} · by 4hemuz4');root.geometry('1020x790');root.minsize(890,690);root.configure(bg=BG)
         self.style()
         self.vars={k:(tk.BooleanVar(value=v) if isinstance(v,bool) else tk.StringVar(value=v)) for k,v in self.cfg.items()}
-        self.chat_status=tk.StringVar(value='Чат отключён');self.mic_status=tk.StringVar(value='Микрофон отключён')
+        self.chat_status=tk.StringVar(value='Чат отключён');self.mic_status=tk.StringVar(value='Микрофон отключён' if model_ready() else 'Модель не установлена · включи распознавание для загрузки')
         self.heard=tk.StringVar(value='—');self.match_status=tk.StringVar(value='Пока ничего не выведено')
         self.login=tk.StringVar();self.token=tk.StringVar();self.test_text=tk.StringVar(value='Когда уже апнешь титана')
         self.build();self.refresh_devices();self.apply(silent=True)
@@ -245,11 +247,45 @@ class App:
     def start_mic(self):
         if self.speech and self.speech.is_alive(): return
         if not self.apply(): return
+        if self.model_busy: return
+        if not model_ready():
+            if not messagebox.askyesno('Русская модель Vosk','Скачать компактную модель (около 44 МБ)? Распознавание включится после загрузки. Можно продолжать пользоваться чатом и оверлеем.'): return
+            self.model_busy=True;self.model_stop.clear();self.mic_status.set('Подготовка загрузки модели…')
+            def worker():
+                try:
+                    install_model(progress=lambda text:self.model_events.put(('progress',text)),stop=self.model_stop)
+                    self.model_events.put(('ready',None))
+                except InterruptedError: self.model_events.put(('cancelled',None))
+                except Exception as e: self.model_events.put(('error',str(e)))
+            threading.Thread(target=worker,daemon=False).start()
+            return
+        self.launch_mic()
+    def launch_mic(self):
+        if self.closing or (self.speech and self.speech.is_alive()): return
         d=self.vars['device'].get()
         device=int(d.split(':',1)[0]) if re.match(r'^\d+:',d) else None
         self.speech=Speech(device,self.state,self.status,self.cfg['gate']);self.speech.start()
     def stop_mic(self):
+        if self.model_busy:
+            self.model_stop.set();self.mic_status.set('Отмена загрузки модели…')
         if self.speech: self.speech.stop()
+    def poll_model(self):
+        while True:
+            try: kind,value=self.model_events.get_nowait()
+            except queue.Empty: break
+            if kind=='progress':
+                if not self.model_stop.is_set(): self.mic_status.set(value)
+                continue
+            self.model_busy=False
+            if kind=='ready':
+                if self.model_stop.is_set(): self.mic_status.set('Модель установлена. Распознавание выключено.')
+                else: self.launch_mic()
+            elif kind=='cancelled': self.mic_status.set('Загрузка отменена. Можно повторить.')
+            else:
+                self.mic_status.set('Не удалось загрузить модель. Можно повторить.')
+                if not self.closing and not self.model_stop.is_set() and messagebox.askyesno('Модель не загрузилась','Скачать ZIP через браузер? Сохраните '+ARCHIVE+' рядом с START.bat, не распаковывая. Если там уже есть повреждённый архив, замените его. Затем снова включите распознавание.\n\n'+str(value)[:900]):
+                    webbrowser.open(SOURCES[0][1])
+
     def manual(self):
         selected=self.listbox.curselection()
         if selected and selected[0]<len(self.messages):
@@ -279,6 +315,7 @@ class App:
         finally: u.UnregisterHotKey(None,1)
     def tick(self):
         if not self.poll_updates(): return
+        self.poll_model()
         for _ in range(50):
             try:key,val=self.events.get_nowait()
             except queue.Empty:break

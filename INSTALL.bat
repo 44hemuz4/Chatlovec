@@ -24,11 +24,10 @@ if errorlevel 1 goto fail
 :dependencies
 ".venv\Scripts\python.exe" -m pip install --disable-pip-version-check -r requirements.txt
 if errorlevel 1 goto fail
-".venv\Scripts\python.exe" setup_model.py
-if errorlevel 1 goto fail
 copy /Y requirements.txt ".venv\requirements-installed.txt" >nul
 if errorlevel 1 goto fail
-echo Installation complete. Run START.bat.
+echo Dependencies installed. The speech model downloads inside ChatLovec when needed.
+echo Run START.bat.
 if /I "%~1"=="auto" exit /b 0
 pause
 exit /b 0

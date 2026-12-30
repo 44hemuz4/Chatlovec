@@ -4,9 +4,8 @@ import math
 import queue
 import threading
 import time
-from pathlib import Path
+from setup_model import TARGET as MODEL, model_ready
 
-MODEL=Path(__file__).resolve().parent/'models'/'vosk-model-small-ru-0.22'
 
 class Speech(threading.Thread):
     def __init__(self,device,state,status,gate=120):
@@ -33,7 +32,7 @@ class Speech(threading.Thread):
             import sounddevice as sd
             from vosk import Model,KaldiRecognizer,SetLogLevel
             SetLogLevel(-1)
-            if not MODEL.is_dir(): raise RuntimeError('Не найдена модель. Запустите INSTALL.bat.')
+            if not model_ready(MODEL): raise RuntimeError('Не найдена модель. Снова включите распознавание.')
             self.status('mic','Загрузка русской модели…')
             model=Model(str(MODEL))
             if self.stop_event.is_set(): return

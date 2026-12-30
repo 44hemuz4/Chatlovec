@@ -8,8 +8,6 @@ set MKL_NUM_THREADS=1
 if not exist ".venv\Scripts\pythonw.exe" goto install
 fc /b requirements.txt ".venv\requirements-installed.txt" >nul 2>&1
 if errorlevel 1 goto install
-if not exist "models\vosk-model-small-ru-0.22\am\final.mdl" goto install
-if not exist "models\vosk-model-small-ru-0.22\conf\model.conf" goto install
 ".venv\Scripts\python.exe" -c "import vosk,sounddevice,tkinter" >nul 2>&1
 if errorlevel 1 goto install
 goto run
