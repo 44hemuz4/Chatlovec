@@ -1,0 +1,23 @@
+{
+  "version": "1.1.0",
+  "files": {
+    ".gitattributes": "705fd4d6451a31d36b3df7de96f83f30ac976c9b4a6d1e51671d8e2f33e2d0da",
+    ".gitignore": "b8d287173406feee033a147bfe3fcb276f57ceb66ed51741d05af88c35381649",
+    "CHANGELOG.md": "719fa774cfd760504e8fad573df368f582f3b4489b2044ae9d9ecd7e27e7ffb4",
+    "DEBUG.bat": "ba6110feaf7eea1d7372670a6ad0dfa30ab744fa43afa8cf1bd969ef8f7174fc",
+    "INSTALL.bat": "08291426f537279b47d4618e3b7b6dfa3aa2481894e4d92aa235af8e6dc49e49",
+    "README.md": "e8c5376e77009163500f6ecb7a5e0d75730ff6047ca55c4f1e75ddb9d1317a8c",
+    "START.bat": "d9dcc5e2d1cb5efa541db5491304a5a5f1e6d0aaa15b8746ad1cd90f9bcb3cb5",
+    "app.py": "7dbfd498b2726af660eb8ff12cacbe17af20c983106e291e1c18c8a86bdc5949",
+    "core.py": "3b173d18527a9ed638b3f1293599f55e1b16fb845b35e5f8be8449371132654e",
+    "overlay/index.html": "c545a9df6c2b8d065b583f8dd7d79c1fefc9e844f4c07b4a9ef15cce90bf10f3",
+    "requirements.txt": "dab1ff96eb8c70ceb844bc9aeeb2a2f7a2192fbb20f41c7dbe0e1e7bcec4f572",
+    "setup_model.py": "60fd1fefad327e79d2240d50a8765c4618595db1fd457e24b478953de0a35a7c",
+    "speech.py": "a2c4728fae09c569c01149a2d00da98166f20d18a0742be03b38248f2816d8b5",
+    "tests/test_core.py": "85ce533fd637266629c1d2783794cd81055042d892b1d4ecbb7e19d87fdb1318",
+    "tests/test_overlay.js": "89ebaa700bc3467734401c2a1a8026710fafa2b4fb520a075adc751c1e49367b",
+    "tests/test_updater.py": "f80ebd180655f8a314ddc6995cef5d22f7590bd8211906a486945d2c1eec5abf",
+    "tools/package_release.py": "3c91914aa85d0e2ae383cccdb662e2e2a5bc12a777ddd825c7e82ca415306de6",
+    "updater.py": "88858058672e3a856a68f9674ad00a6dd4fa878c82a5048a05d654486afb206e"
+  }
+}

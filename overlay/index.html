@@ -1,0 +1,42 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ЧатЛовец — OBS</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent;font-family:"Segoe UI",Arial,sans-serif}
+body.preview{background:radial-gradient(ellipse at 60% 30%,#222b42,#11141d 65%)}.preview-note{display:none}.preview .preview-note{display:block;color:#a8b1c8;position:absolute;top:24px;left:28px;font-size:14px}
+#anchor{position:absolute;left:4%;bottom:6%;width:min(720px,92vw);pointer-events:none;transform-origin:bottom left}
+#anchor.bottom-right{left:auto;right:4%;transform-origin:bottom right}#anchor.top-left{bottom:auto;top:6%;transform-origin:top left}#anchor.top-right{bottom:auto;top:6%;left:auto;right:4%;transform-origin:top right}
+#bubble{opacity:0;transform:translateY(22px) scale(.97);transition:opacity 260ms ease,transform 380ms cubic-bezier(.2,.8,.2,1);padding:24px 28px;background:#151725;border:1px solid #383653;border-left:5px solid #a68aff;border-radius:20px;box-shadow:0 12px 30px #0005;color:#f8f6ff;overflow:hidden}
+#bubble.on{opacity:1;transform:translateY(0) scale(1)}
+#bubble.clean{background:#16191fee;border-color:#353b45;border-left-color:#e4e6eb;box-shadow:none}
+#bubble.stream{background:#202b36;border-color:#394a5d;border-left-color:#42e3c9}
+.head{display:flex;align-items:center;gap:12px;margin-bottom:12px}.avatar{height:45px;width:45px;border-radius:13px;display:grid;place-items:center;background:#37314e;font-size:22px;font-weight:800;flex:none;color:white}.name{font-weight:750;font-size:21px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:85%}.badge{display:inline-block;font-size:13px;margin-left:8px;color:#d4d0e7}.text{font-size:30px;font-weight:650;line-height:1.28;overflow-wrap:anywhere;white-space:pre-wrap;max-height:55vh;overflow:hidden}.emote{height:1.15em;vertical-align:-.2em;object-fit:contain}
+@media (prefers-reduced-motion:reduce){#bubble{transition:opacity 150ms;transform:none}}
+</style></head><body><div class="preview-note">Предпросмотр OBS · прозрачность заменена фоном только здесь</div><div id="anchor"><div id="bubble"><div class="head"><div class="avatar" id="avatar"></div><div class="name" id="name"></div></div><div class="text" id="msg"></div></div></div>
+<script>
+const $=id=>document.getElementById(id);let version=-1,current=null,fail=0,renderTimer=0;
+if(location.pathname==='/preview')document.body.classList.add('preview');
+function renderText(m,emotes){
+  const node=$('msg');node.replaceChildren();const chars=Array.from(m.text), ranges=[];
+  if(emotes)for(const group of (m.emotes||'').split('/')){
+    const [id,positions]=group.split(':');if(!/^[a-zA-Z0-9_]+$/.test(id)||!positions)continue;
+    for(const p of positions.split(',')){const [a,b]=p.split('-').map(Number);if(Number.isInteger(a)&&Number.isInteger(b)&&a>=0&&b>=a&&b<chars.length)ranges.push({id,a,b});}
+  }
+  let cursor=0;for(const r of ranges.sort((x,y)=>x.a-y.a).slice(0,20)){
+    if(r.a<cursor)continue;node.append(document.createTextNode(chars.slice(cursor,r.a).join('')));
+    const img=document.createElement('img');img.className='emote';img.alt=chars.slice(r.a,r.b+1).join('');img.src='https://static-cdn.jtvnw.net/emoticons/v2/'+r.id+'/static/dark/2.0';img.onerror=()=>img.replaceWith(document.createTextNode(img.alt));node.append(img);cursor=r.b+1;
+  }
+  node.append(document.createTextNode(chars.slice(cursor).join('')));
+}
+function draw(d){
+ if(d.version===version)return;version=d.version;const s=d.settings,b=$('bubble'),a=$('anchor');
+ a.className=s.position;a.style.transform='scale('+s.size/100+')';b.className=s.theme+(b.classList.contains('on')?' on':'');
+ clearTimeout(renderTimer);
+ if(!d.message){b.classList.remove('on');current=null;return;}
+ const m=d.message;function fill(){const nm=$('name');nm.textContent=m.user;nm.style.color=m.color;
+ const badgeNames={broadcaster:'Стример',moderator:'Мод',vip:'VIP',subscriber:'Саб',founder:'Основатель'};
+ for(const v of (m.badges||'').split(',').slice(0,5)){const label=badgeNames[v.split('/')[0]];if(label){const span=document.createElement('span');span.className='badge';span.textContent=label;nm.append(span);}}
+ $('avatar').textContent=Array.from(m.user).slice(0,1).join('').toUpperCase();renderText(m,s.emotes);current=m.id;b.classList.add('on');}
+ if(current&&current!==m.id){b.classList.remove('on');renderTimer=setTimeout(fill,140)}else fill();
+}
+async function poll(){try{const r=await fetch('/state',{cache:'no-store'});if(!r.ok)throw Error();draw(await r.json());fail=0;}catch(e){if(++fail>=3){clearTimeout(renderTimer);$('bubble').classList.remove('on');version=-1;current=null;}}setTimeout(poll,fail?1000:350);}
+poll();
+</script></body></html>
