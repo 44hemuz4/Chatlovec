@@ -8,7 +8,7 @@
     "INSTALL.bat": "7481c9332bd028c63c3ef09ff7534e3ee748964ca1775a9ca01d8f3960078122",
     "README.md": "f0e238da648f1b8d2d9ead35403357d81d31d731a80fd84a7a3c4c3a573b0189",
     "START.bat": "debf5db68a00e72154eb091055d5ac58a711c7ef528c2a788e2a55e2ec805e3c",
-    "app.py": "918eacf607ae504b3a6f0b877870c96f3ef05cff1dc5a0aa5baeb09be8dc8eeb",
+    "app.py": "3ea52ae30020a8a6b8b5c96218525c353f5f6dce016bef3749d62dd291f4e76b",
     "core.py": "3b173d18527a9ed638b3f1293599f55e1b16fb845b35e5f8be8449371132654e",
     "docs/DESIGN_SYSTEM.md": "fcb2bb1c40934a28369435f03f122e971e75f039c6eeb73a29bd2c0b35e5389f",
     "docs/midnight-ember-preview.png": "94ed374934e2d14bcf6f9aa917761d6bb622ba6dc59e8baece977108e46bf66b",
@@ -19,7 +19,7 @@
     "tests/test_core.py": "85ce533fd637266629c1d2783794cd81055042d892b1d4ecbb7e19d87fdb1318",
     "tests/test_overlay.js": "89ebaa700bc3467734401c2a1a8026710fafa2b4fb520a075adc751c1e49367b",
     "tests/test_setup_model.py": "88b6b517c91a22349a17a2dd6d1cd32e73771ccdf2267083650ece550607ac3b",
-    "tests/test_ui.py": "ddfd329cfe2612241b7550ed540dd374797aa2a595499d2c96eb8b9e4eeb2617",
+    "tests/test_ui.py": "ff51fe2332ac045a2b9398dcd63bd1fcc8e509388fdea0c9188467e442f4a515",
     "tests/test_updater.py": "f80ebd180655f8a314ddc6995cef5d22f7590bd8211906a486945d2c1eec5abf",
     "tools/package_release.py": "3c91914aa85d0e2ae383cccdb662e2e2a5bc12a777ddd825c7e82ca415306de6",
     "updater.py": "88858058672e3a856a68f9674ad00a6dd4fa878c82a5048a05d654486afb206e"

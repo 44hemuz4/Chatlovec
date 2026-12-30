@@ -51,13 +51,13 @@ class App:
             except OSError: continue
         if not self.server: raise RuntimeError('Не удалось запустить локальный оверлей: порты 17841–17850 заняты.')
         self.url=f'http://127.0.0.1:{self.server.server_port}/overlay'
-        root.title(f'ЧатЛовец {self.version}');root.geometry('1120x760');root.minsize(980,710);root.configure(bg=BG)
+        root.withdraw();root.title(f'ЧатЛовец {self.version}');root.geometry('1120x760');root.minsize(980,710);root.configure(bg=BG)
         self.style()
         self.vars={k:(tk.BooleanVar(value=v) if isinstance(v,bool) else tk.StringVar(value=v)) for k,v in self.cfg.items()}
         self.chat_status=tk.StringVar(value='Чат отключён');self.mic_status=tk.StringVar(value='Микрофон отключён' if model_ready() else 'Включи распознавание, чтобы скачать модель')
         self.heard=tk.StringVar(value='—');self.match_status=tk.StringVar(value='Пока ничего не выведено')
         self.login=tk.StringVar();self.token=tk.StringVar();self.test_text=tk.StringVar(value='Когда уже апнешь титана')
-        self.build();self.refresh_devices();self.apply(silent=True)
+        self.build();self.refresh_devices();self.apply(silent=True);root.deiconify()
         self.root.protocol('WM_DELETE_WINDOW',self.close)
         self.root.after(200,self.tick)
         self.root.after(4000,self.check_update)
@@ -186,6 +186,10 @@ class App:
         self.build_config(self.pages['config'])
         self.build_test(self.pages['test'])
         self.build_updates(self.pages['updates'])
+        # Measure all pages before hiding them so Windows DPI/font differences
+        # can enlarge the minimum window rather than clip the controls.
+        self.root.update_idletasks()
+        self.root.minsize(max(980,self.root.winfo_reqwidth()),max(710,self.root.winfo_reqheight()))
         self.show_page('home')
 
     def build_home(self,home):
