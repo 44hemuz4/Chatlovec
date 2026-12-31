@@ -45,7 +45,14 @@ class GlassTests(unittest.TestCase):
                 self.assertEqual(a.preview_text.get('1.0','end-1c'),'Hello glass')
                 a.show_message_button.invoke()
                 self.assertEqual(a.state.payload()['message']['text'],'Hello glass')
-                count=a.glass.render_count
+                # Text and selected-row geometry may settle over more than one
+                # native Configure event. Once stable, no repaint is allowed.
+                for _ in range(6):
+                    count=a.glass.render_count
+                    paint()
+                    if a.glass.render_count==count:break
+                else:self.fail('Glass scene did not settle')
+                self.assertTrue(any(name=='Card.TFrame' for name,_ in a.glass.scene_key[2]))
                 paint()
                 self.assertEqual(a.glass.render_count,count)
                 for key in ('config','test','updates','home'):
