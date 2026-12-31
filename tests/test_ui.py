@@ -38,6 +38,9 @@ class WindowTest(unittest.TestCase):
         self.devices = patch.object(App, 'refresh_devices', lambda self: None)
         self.devices.start()
         self.addCleanup(self.devices.stop)
+        # Native widget behavior is independent of the compositing layer.
+        self.renderer=patch('app.GlassRenderer',None);self.renderer.start()
+        self.addCleanup(self.renderer.stop)
         with patch.dict('app.DEFAULT',{'hotkey':False}), patch.object(App,'check_update',lambda self:None):
             self.app = App(self.root)
         def stop_server():
@@ -56,7 +59,7 @@ class WindowTest(unittest.TestCase):
             self.root.update()
             self.assertEqual(self.app.active_page, key)
             self.assertEqual(self.app.page_title.get(), label)
-            self.assertEqual(self.app.nav_buttons[key].cget('style'), 'Selected.Nav.TButton')
+            self.assertTrue(str(self.app.nav_buttons[key].cget('style')).endswith('Selected.Nav.TButton'))
             for other, frame in self.app.pages.items():
                 self.assertEqual(frame.winfo_manager() == 'grid', other == key)
             page = self.app.pages[key]

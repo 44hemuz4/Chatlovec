@@ -8,7 +8,7 @@ set MKL_NUM_THREADS=1
 if not exist ".venv\Scripts\pythonw.exe" goto install
 fc /b requirements.txt ".venv\requirements-installed.txt" >nul 2>&1
 if errorlevel 1 goto install
-".venv\Scripts\python.exe" -c "import vosk,sounddevice,tkinter" >nul 2>&1
+".venv\Scripts\python.exe" -c "import vosk,sounddevice,tkinter,PIL" >nul 2>&1
 if errorlevel 1 goto install
 goto run
 :install

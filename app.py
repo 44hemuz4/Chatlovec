@@ -16,17 +16,21 @@ from core import ChatState,Message,TwitchClient,OverlayServer
 from speech import Speech
 from setup_model import install_model, model_ready, SOURCES, ARCHIVE
 import updater
+try:
+    from assets.glass import GlassRenderer
+except ImportError:
+    GlassRenderer=None  # START installs Pillow; keep a usable fallback for recovery.
 
 ROOT=Path(__file__).resolve().parent
 SETTINGS=ROOT/'settings.json'
 DEFAULT={'channel':'','device':'','duration':7,'threshold':82,'age':90,'theme':'neon','size':100,'position':'bottom-left','cooldown':4,'gate':120,'emotes':True,'hotkey':True,'low_priority':True,'ui_theme':'dark'}
 # Midnight Glass — two accessible, original glass-inspired palettes.
 PALETTES={
-    'dark': dict(BG='#101827',PANEL='#1D2A40',SIDEBAR='#17243A',FIELD='#142034',
-                 TEXT='#F0F5FF',MUTED='#AEBED5',ACC='#B9D5FF',MINT='#86D9B6',SAND='#F2CD95',
+    'dark': dict(BG='#203C75',PANEL='#294779',SIDEBAR='#203C75',FIELD='#162C50',
+                 TEXT='#F6F9FF',MUTED='#CFDEF2',ACC='#DFEBFC',MINT='#86D9B6',SAND='#F2CD95',
                  HOVER='#2A3B55',SELECTED='#344B6C',DISABLED='#92A4BE',DARK_TEXT='#142440',
                  DIVIDER='#354761',EDGE='#526783',FOCUS='#91BAF8',ACC_HOVER='#D6E6FF',ACC_DOWN='#9DBEEC'),
-    'light': dict(BG='#E5EDF7',PANEL='#F2F6FC',SIDEBAR='#DDE8F5',FIELD='#E4EDF8',
+    'light': dict(BG='#CBD9EB',PANEL='#E8F0FA',SIDEBAR='#CBD9EB',FIELD='#DFE8F4',
                   TEXT='#182D49',MUTED='#4B617D',ACC='#234A83',MINT='#216F57',SAND='#88571E',
                   HOVER='#D8E6F7',SELECTED='#C9DCF3',DISABLED='#667A92',DARK_TEXT='#FFFFFF',
                   DIVIDER='#C9D8EA',EDGE='#FFFFFF',FOCUS='#3167A6',ACC_HOVER='#315D9C',ACC_DOWN='#193A6B'),
@@ -145,13 +149,15 @@ class App:
             except OSError: continue
         if not self.server: raise RuntimeError('Не удалось запустить локальный оверлей: порты 17841–17850 заняты.')
         self.url=f'http://127.0.0.1:{self.server.server_port}/overlay'
-        root.withdraw();root.title(f'ЧатЛовец {self.version}');root.geometry('1120x780');root.minsize(980,740);root.configure(bg=BG)
+        root.withdraw();root.title(f'ЧатЛовец {self.version}');root.geometry('1120x800');root.minsize(980,740);root.configure(bg=BG)
         self.style()
         self.vars={k:(tk.BooleanVar(value=v) if isinstance(v,bool) else tk.StringVar(value=v)) for k,v in self.cfg.items()}
         self.chat_status=tk.StringVar(value='Чат отключён');self.mic_status=tk.StringVar(value='Микрофон отключён' if model_ready() else 'Включи распознавание, чтобы скачать модель')
         self.heard=tk.StringVar(value='—');self.match_status=tk.StringVar(value='Пока ничего не выведено')
         self.login=tk.StringVar();self.token=tk.StringVar();self.test_text=tk.StringVar(value='Когда уже апнешь титана')
-        self.build();self.refresh_devices();self.apply(silent=True);root.deiconify()
+        self.build();self.refresh_devices();self.apply(silent=True)
+        self.glass=GlassRenderer(root,self.ui_theme,PALETTES[self.ui_theme]) if GlassRenderer else None
+        root.deiconify()
         self.root.protocol('WM_DELETE_WINDOW',self.close)
         self.schedule_tick(120)
         self.root.after(4000,self.check_update)
@@ -197,11 +203,11 @@ class App:
             ('FieldMuted.TLabel',FIELD,MUTED),('Sidebar.TLabel',SIDEBAR,TEXT),
             ('SidebarMuted.TLabel',SIDEBAR,MUTED)):
             s.configure(name,background=bg,foreground=fg)
-        s.configure('PageTitle.TLabel',background=BG,foreground=TEXT,font=('Segoe UI',24,'bold'))
-        s.configure('Section.TLabel',background=PANEL,foreground=TEXT,font=('Segoe UI',13,'bold'))
-        s.configure('Brand.TLabel',background=BG,foreground=TEXT,font=('Segoe UI',16,'bold'))
+        s.configure('PageTitle.TLabel',background=BG,foreground=TEXT,font=('Segoe UI',26))
+        s.configure('Section.TLabel',background=PANEL,foreground=TEXT,font=('Segoe UI',14))
+        s.configure('Brand.TLabel',background=BG,foreground=TEXT,font=('Segoe UI',15))
         s.configure('Author.TLabel',background=BG,foreground=MUTED,font=('Segoe UI',10))
-        s.configure('User.TLabel',background=PANEL,foreground=MINT,font=('Segoe UI',11,'bold'))
+        s.configure('User.TLabel',background=PANEL,foreground=MINT,font=('Segoe UI',11))
         s.configure('TSeparator',background=DIVIDER)
 
         def button(style,parent,normal,fg,hover,pressed,padding=(11,8),font=('Segoe UI',10),anchor='center'):
@@ -218,10 +224,10 @@ class App:
             s.configure(style,background=parent,foreground=fg,padding=padding,font=font,anchor=anchor)
             s.map(style,foreground=[('disabled',DISABLED)],background=[('disabled',parent),('active',parent),('pressed',parent),('focus',parent)])
         button('TButton',PANEL,HOVER,TEXT,SELECTED,SELECTED)
-        button('Accent.TButton',PANEL,ACC,DARK_TEXT,ACC_HOVER,ACC_DOWN,padding=(12,9),font=('Segoe UI',11,'bold'))
-        button('PageAccent.TButton',BG,ACC,DARK_TEXT,ACC_HOVER,ACC_DOWN,padding=(12,9),font=('Segoe UI',11,'bold'))
+        button('Accent.TButton',PANEL,ACC,DARK_TEXT,ACC_HOVER,ACC_DOWN,padding=(12,9),font=('Segoe UI',11))
+        button('PageAccent.TButton',BG,ACC,DARK_TEXT,ACC_HOVER,ACC_DOWN,padding=(12,9),font=('Segoe UI',11))
         button('Nav.TButton',SIDEBAR,SIDEBAR,MUTED,HOVER,SELECTED,padding=(15,10),font=('Segoe UI',11))
-        button('Selected.Nav.TButton',SIDEBAR,SELECTED,TEXT,HOVER,SELECTED,padding=(15,10),font=('Segoe UI',11,'bold'))
+        button('Selected.Nav.TButton',SIDEBAR,SELECTED,TEXT,HOVER,SELECTED,padding=(15,10),font=('Segoe UI',11))
         button('Theme.TButton',BG,SIDEBAR,TEXT,HOVER,SELECTED,padding=(12,8))
 
         name=element('Round.Entry.field',FIELD,control_r,(
@@ -262,7 +268,7 @@ class App:
                 return ((x-ax-t*vx)**2+(y-ay-t*vy)**2)**.5
             def pixel(x,y):
                 # Leave a consistent gap between the indicator and its label.
-                if x>=check_size: return (*background,255)
+                if x>=check_size: return (0,0,0,0)
                 # Small rounded checkbox with a conventional check mark.
                 dx=max(check_r-x-.5,0,x+.5-(check_size-check_r))
                 dy=max(check_r-y-.5,0,y+.5-(check_size-check_r))
@@ -275,7 +281,7 @@ class App:
                     d=min(distance(q,r,4,8,7,11),distance(q,r,7,11,12,5))
                     opacity=max(0,min(1,1.3-d))
                     color=tuple(round(c*opacity+b*(1-opacity)) for c,b in zip(mark,color))
-                return (*color,255)
+                return (*color,round(255*alpha))
             return _png_image(self.root,check_size+round(6*scale),check_size,pixel)
         checked,unchecked=checkbox(True),checkbox(False)
         self._ui_images.extend((checked,unchecked))
@@ -291,8 +297,8 @@ class App:
         s.map('Vertical.TScrollbar',background=[('disabled',FIELD),('active',SELECTED)],
               arrowcolor=[('disabled',MUTED)],lightcolor=[('disabled',FIELD)],
               darkcolor=[('disabled',FIELD)],troughcolor=[('disabled',FIELD)])
-        s.configure('Preview.Vertical.TScrollbar',background=HOVER,troughcolor=PANEL,bordercolor=PANEL,arrowcolor=MUTED,lightcolor=HOVER,darkcolor=HOVER,arrowsize=10)
-        s.map('Preview.Vertical.TScrollbar',background=[('disabled',PANEL)],arrowcolor=[('disabled',PANEL)],lightcolor=[('disabled',PANEL)],darkcolor=[('disabled',PANEL)])
+        s.configure('Preview.Vertical.TScrollbar',background=HOVER,troughcolor=FIELD,bordercolor=FIELD,arrowcolor=MUTED,lightcolor=HOVER,darkcolor=HOVER,arrowsize=10)
+        s.map('Preview.Vertical.TScrollbar',background=[('disabled',FIELD)],arrowcolor=[('disabled',FIELD)],lightcolor=[('disabled',FIELD)],darkcolor=[('disabled',FIELD)])
         self.root.option_add('*TCombobox*Listbox.background',FIELD)
         self.root.option_add('*TCombobox*Listbox.foreground',TEXT)
         self.root.option_add('*TCombobox*Listbox.selectBackground',SELECTED)
@@ -384,6 +390,10 @@ class App:
         update()
         return label
 
+    def _nav_style(self,button,style):
+        if getattr(self,'glass',None):self.glass.select_tab_style(button,style)
+        else:button.configure(style=style)
+
     def show_page(self,key):
         previous=getattr(self,'active_page',None)
         if previous==key: return
@@ -396,40 +406,39 @@ class App:
                 if item!=key: frame.grid_remove()
         else:
             self.pages[previous].grid_remove()
-            self.nav_buttons[previous].configure(style='Nav.TButton')
+            self._nav_style(self.nav_buttons[previous],'Nav.TButton')
         self.page_title.set(dict(NAV_ITEMS)[key]);self.active_page=key
-        self.nav_buttons[key].configure(style='Selected.Nav.TButton')
+        self._nav_style(self.nav_buttons[key],'Selected.Nav.TButton')
         if key=='home':
             self.live_label.pack(side='right',anchor='e')
             self.sync_chat()
         else: self.live_label.pack_forget()
+        if getattr(self,'glass',None): self.glass.request(now=True)
 
     def build(self):
-        # Spacious top navigation; no sidebar or unnecessary decorative chrome.
+        # Reference: flat text navigation, fine underline, open background.
         self.root.columnconfigure(0,weight=1)
-        self.root.rowconfigure(2,weight=1)
+        self.root.rowconfigure(1,weight=1)
         header=ttk.Frame(self.root)
-        header.grid(row=0,column=0,sticky='ew',padx=24,pady=(19,12))
-        ttk.Label(header,text='ЧатЛовец',style='Brand.TLabel').pack(side='left')
-        ttk.Label(header,text='4hemuz4  ·  v'+self.version,style='Author.TLabel').pack(side='left',padx=14)
+        header.grid(row=0,column=0,sticky='ew',padx=34,pady=(22,19))
+        nav=ttk.Frame(header)
+        nav.pack(side='left')
+        self.nav_buttons={}
+        for i,(key,label) in enumerate(NAV_ITEMS):
+            button=ttk.Button(nav,text=label,style='Nav.TButton',
+                              command=lambda key=key:self.show_page(key))
+            button.grid(row=0,column=i,sticky='ew',padx=(0,8))
+            self.nav_buttons[key]=button
         self.theme_button=ttk.Button(header,text='Светлая тема' if self.ui_theme=='dark' else 'Тёмная тема',
                                      style='Theme.TButton',command=self.change_ui_theme)
         self.theme_button.pack(side='right')
-        nav=ttk.Frame(self.root,style='SideCard.TFrame',padding=6)
-        nav.grid(row=1,column=0,sticky='ew',padx=24,pady=(0,12))
-        self.nav_buttons={}
-        for i,(key,label) in enumerate(NAV_ITEMS):
-            nav.columnconfigure(i,weight=1,uniform='tabs')
-            button=ttk.Button(nav,text=label,style='Nav.TButton',
-                              command=lambda key=key:self.show_page(key))
-            button.grid(row=0,column=i,sticky='ew',padx=3)
-            self.nav_buttons[key]=button
+        ttk.Label(header,text='ЧатЛовец',style='Brand.TLabel').pack(side='right',padx=18)
 
         main=ttk.Frame(self.root)
-        main.grid(row=2,column=0,sticky='nsew',padx=24,pady=(0,20))
+        main.grid(row=1,column=0,sticky='nsew',padx=34,pady=(0,22))
         self.page_title=tk.StringVar()
         page_header=ttk.Frame(main)
-        page_header.pack(fill='x',pady=(0,9))
+        page_header.pack(fill='x',pady=(0,14))
         ttk.Label(page_header,textvariable=self.page_title,style='PageTitle.TLabel').pack(side='left',anchor='w')
         self.live_label=ttk.Label(page_header,font=('Segoe UI',10,'bold'))
         def update_live(*_):
@@ -476,11 +485,11 @@ class App:
             self.vars['ui_theme'].set(self.ui_theme)
 
     def build_home(self,home):
-        home.columnconfigure(0,weight=3);home.columnconfigure(1,weight=2);home.rowconfigure(0,weight=1)
+        home.columnconfigure(0,weight=1);home.rowconfigure(0,weight=1)
         # One dominant chat card with a real, selectable message history and
         # a readable preview, rather than a large empty list.
-        card=self.panel(home,padding=(21,16))
-        card.grid(row=0,column=0,sticky='nsew',padx=(0,12))
+        card=self.panel(home,padding=(26,20))
+        card.grid(row=0,column=0,sticky='nsew')
         card.columnconfigure(0,weight=1);card.rowconfigure(1,weight=1)
         head=ttk.Frame(card,style='Panel.TFrame')
         head.grid(row=0,column=0,sticky='ew',pady=(0,8))
@@ -490,17 +499,17 @@ class App:
 
         content=ttk.Frame(card,style='Panel.TFrame')
         content.grid(row=1,column=0,sticky='nsew')
-        content.columnconfigure(0,weight=1)
-        content.rowconfigure(0,weight=3);content.rowconfigure(1,weight=1)
+        content.columnconfigure((0,1),weight=1,uniform='chatcontent')
+        content.rowconfigure(0,weight=1)
         history=ttk.Frame(content,style='Panel.TFrame')
-        history.grid(row=0,column=0,sticky='nsew',pady=(0,16))
+        history.grid(row=0,column=0,sticky='nsew',padx=(0,20))
         history.rowconfigure(1,weight=1);history.columnconfigure(0,weight=1)
         ttk.Label(history,text='Последние сообщения',style='PanelMuted.TLabel').grid(row=0,column=0,sticky='w',pady=(0,6))
         well=ttk.Frame(history,style='Well.TFrame',padding=(8,6))
         well.grid(row=1,column=0,sticky='nsew')
         well.columnconfigure(0,weight=1);well.rowconfigure(0,weight=1)
         self.listbox=tk.Listbox(well,bg=FIELD,fg=TEXT,selectbackground=SELECTED,selectforeground=TEXT,
-                                 borderwidth=0,highlightthickness=1,highlightbackground=FIELD,highlightcolor=FOCUS,font=('Segoe UI',10),activestyle='none',exportselection=False,width=1,height=3)
+                                 borderwidth=0,highlightthickness=1,highlightbackground=FIELD,highlightcolor=FOCUS,font=('Segoe UI',10),activestyle='none',exportselection=False,width=1,height=5)
         self.listbox.grid(row=0,column=0,sticky='nsew')
         scroll=ttk.Scrollbar(well,command=self.listbox.yview)
         scroll.grid(row=0,column=1,sticky='ns')
@@ -512,7 +521,7 @@ class App:
         self.listbox.bind('<Return>',lambda e:self.manual())
 
         preview=ttk.Frame(content,style='Panel.TFrame')
-        preview.grid(row=1,column=0,sticky='nsew')
+        preview.grid(row=0,column=1,sticky='nsew')
         preview.columnconfigure(0,weight=1);preview.rowconfigure(2,weight=1)
         ttk.Label(preview,text='Выбранное сообщение',style='PanelMuted.TLabel').grid(row=0,column=0,columnspan=2,sticky='w',pady=(0,6))
         self.preview_user=tk.StringVar(value='')
@@ -521,10 +530,10 @@ class App:
         # consumes available space, but a resize never exposes half a glyph.
         self._preview_font=tkfont.Font(root=self.root,font=('Segoe UI',12))
         line_height=self._preview_font.metrics('linespace')
-        holder=ttk.Frame(preview,style='Panel.TFrame',height=2*line_height+6)
+        holder=ttk.Frame(preview,style='Well.TFrame',height=2*line_height+6)
         holder.grid(row=2,column=0,columnspan=2,sticky='nsew')
-        self.preview_text=tk.Text(holder,bg=PANEL,fg=TEXT,wrap='word',relief='flat',bd=0,
-                                  highlightthickness=0,padx=0,pady=3,height=2,width=1,
+        self.preview_text=tk.Text(holder,bg=FIELD,fg=TEXT,wrap='word',relief='flat',bd=0,
+                                  highlightthickness=0,padx=8,pady=3,height=2,width=1,
                                   font=self._preview_font,selectbackground=SELECTED,selectforeground=TEXT,takefocus=0)
         preview_scroll=ttk.Scrollbar(holder,command=self.preview_text.yview,style='Preview.Vertical.TScrollbar')
         scroll_width=max(12,preview_scroll.winfo_reqwidth())
@@ -533,13 +542,13 @@ class App:
             nonlocal last_layout,layout_job
             layout_job=None
             width,height=pending_layout
-            rows=max(1,(height-6)//line_height)
-            height=max(1,min(height,rows*line_height+6))
+            rows=max(1,(height-16)//line_height)
+            height=max(1,min(height,rows*line_height+16))
             rect=(width,height)
             if rect==last_layout: return
             last_layout=rect
-            self.preview_text.place(x=0,y=0,width=max(1,width-scroll_width),height=height)
-            preview_scroll.place(x=max(0,width-scroll_width),y=0,width=scroll_width,height=height)
+            self.preview_text.place(x=5,y=5,width=max(1,width-scroll_width-10),height=max(1,height-10))
+            preview_scroll.place(x=max(0,width-scroll_width-5),y=5,width=scroll_width,height=max(1,height-10))
         def resize_preview(event):
             nonlocal pending_layout,layout_job
             pending_layout=(event.width,event.height)
@@ -556,9 +565,8 @@ class App:
             if disabled!=preview_scroll.instate(['disabled']):
                 preview_scroll.state(['disabled'] if disabled else ['!disabled'])
         self.preview_text.configure(yscrollcommand=preview_scroll_changed)
-        tk.Frame(card,bg=DIVIDER,height=1).grid(row=2,column=0,sticky='ew',pady=(12,10))
-        self.show_message_button=ttk.Button(card,text='Показать сообщение',style='Accent.TButton',command=self.manual,state='disabled')
-        self.show_message_button.grid(row=3,column=0,sticky='ew')
+        self.show_message_button=ttk.Button(preview,text='Показать сообщение',style='Accent.TButton',command=self.manual,state='disabled')
+        self.show_message_button.grid(row=3,column=0,columnspan=2,sticky='ew',pady=(12,0))
         self.update_message_preview()
         # A compact result line, next to the action it describes.
         self.match_line=tk.StringVar()
@@ -566,15 +574,15 @@ class App:
             value=self.match_status.get()
             self.match_line.set(self._short_text(value,420))
         self.match_status.trace_add('write',sync_match);sync_match()
-        result=ttk.Label(card,textvariable=self.match_line,style='PanelMuted.TLabel',wraplength=420)
-        result.grid(row=4,column=0,sticky='w',pady=(7,0))
+        result=ttk.Label(preview,textvariable=self.match_line,style='PanelMuted.TLabel',wraplength=420)
+        result.grid(row=4,column=0,columnspan=2,sticky='w',pady=(7,0))
         self.full_text_on_hover(result,self.match_status,420)
 
         connections=ttk.Frame(home)
-        connections.grid(row=0,column=1,sticky='nsew')
-        connections.columnconfigure(0,weight=1);connections.rowconfigure(1,weight=1)
-        chat=self.panel(connections,padding=(21,16))
-        chat.grid(row=0,column=0,sticky='nsew',pady=(0,12))
+        connections.grid(row=1,column=0,sticky='ew',pady=(16,0))
+        connections.columnconfigure((0,1),weight=1,uniform='connections')
+        chat=self.panel(connections,padding=(26,18))
+        chat.grid(row=0,column=0,sticky='nsew',padx=(0,8))
         chat.columnconfigure(1,weight=1)
         self.section(chat,'Подключение Twitch').grid(row=0,column=0,columnspan=2,sticky='w',pady=(0,4))
         self.field(chat,1,'Канал',self.vars['channel'],width=12,pad_y=2)
@@ -586,8 +594,8 @@ class App:
         ttk.Button(actions,text='Подключить',command=self.connect).grid(row=0,column=0,sticky='ew',padx=(0,4))
         ttk.Button(actions,text='Отключить',command=self.disconnect).grid(row=0,column=1,sticky='ew',padx=(4,0))
         self.status_label(chat,self.chat_status,'Чат подключён',300).grid(row=5,column=0,columnspan=2,sticky='w')
-        mic=self.panel(connections,padding=(21,16))
-        mic.grid(row=1,column=0,sticky='nsew')
+        mic=self.panel(connections,padding=(26,18))
+        mic.grid(row=0,column=1,sticky='nsew',padx=(8,0))
         self.section(mic,'Микрофон').pack(anchor='w',pady=(0,8))
         device_row=ttk.Frame(mic,style='Panel.TFrame')
         device_row.pack(fill='x',pady=(0,8))
@@ -597,8 +605,8 @@ class App:
         self.device_refresh.pack(side='left',padx=(6,0))
         mic_actions=ttk.Frame(mic,style='Panel.TFrame')
         mic_actions.pack(fill='x',pady=(0,8))
-        ttk.Button(mic_actions,text='Включить распознавание',command=self.start_mic).pack(fill='x',pady=(0,6))
-        ttk.Button(mic_actions,text='Остановить',command=self.stop_mic).pack(fill='x')
+        ttk.Button(mic_actions,text='Включить распознавание',command=self.start_mic).pack(side='left',fill='x',expand=True)
+        ttk.Button(mic_actions,text='Остановить',command=self.stop_mic).pack(side='left',padx=(8,0))
         self.status_label(mic,self.mic_status,'Микрофон активен',300).pack(anchor='w')
         ttk.Label(mic,text='Распознано',style='PanelMuted.TLabel').pack(anchor='w',pady=(9,2))
         self.heard_line=tk.StringVar()
@@ -611,7 +619,7 @@ class App:
         self.full_text_on_hover(heard,self.heard,290)
 
         obs=self.panel(home,padding=(21,12))
-        obs.grid(row=1,column=0,columnspan=2,sticky='ew',pady=(12,0))
+        obs.grid(row=2,column=0,sticky='ew',pady=(16,0))
         ttk.Label(obs,text='Источник OBS',style='Panel.TLabel').pack(side='left',padx=(0,12))
         path=ttk.Entry(obs,width=18)
         path.insert(0,self.url);path.configure(state='readonly')
@@ -660,7 +668,7 @@ class App:
         ttk.Checkbutton(overlay,text='Статичные эмоции Twitch',variable=self.vars['emotes'],
                         style='Panel.TCheckbutton').grid(row=5,column=0,columnspan=2,sticky='w',pady=8)
         system=self.panel(page)
-        system.grid(row=1,column=0,columnspan=2,sticky='ew',pady=12)
+        system.grid(row=1,column=0,columnspan=2,sticky='ew',pady=16)
         self.section(system,'Система').pack(anchor='w',pady=(0,8))
         ttk.Checkbutton(system,text='Горячая клавиша Ctrl+Alt+M',variable=self.vars['hotkey'],style='Panel.TCheckbutton').pack(anchor='w')
         ttk.Checkbutton(system,text='Низкий приоритет Windows',variable=self.vars['low_priority'],style='Panel.TCheckbutton').pack(anchor='w')
@@ -984,6 +992,7 @@ class App:
         self.state.hide()
         deadline=time.monotonic()+4
         try:
+            if getattr(self,'glass',None): self.glass.close()
             self.root.withdraw()
             for task in self.root.tk.call('after','info'):
                 self.root.after_cancel(task)
