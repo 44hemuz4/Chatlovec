@@ -106,6 +106,30 @@ class WindowTest(unittest.TestCase):
         self.assertEqual(a.preview_user.get(),'')
         self.assertIn('disabled',a.show_message_button.state())
 
+    def test_incremental_history_preserves_selection(self):
+        a=self.app
+        for n in range(40):
+            a.state.add(Message('Viewer',f'Message {n}'))
+        a.sync_chat();self.root.update()
+        a.listbox.selection_clear(0,'end');a.listbox.selection_set(12)
+        a.listbox.yview(12)
+        selected=a.messages[12].id
+        top=a.messages[a.listbox.nearest(0)].id
+        with patch.object(a.listbox,'insert',wraps=a.listbox.insert) as insert, patch.object(a.listbox,'delete',wraps=a.listbox.delete) as delete:
+            a.state.add(Message('Viewer','New message'))
+            a.sync_chat();self.root.update_idletasks()
+            self.assertEqual(insert.call_count,1)
+            self.assertEqual(delete.call_count,0)
+            self.assertEqual(a.messages[a.listbox.curselection()[0]].id,selected)
+            if self.root.winfo_viewable() and a.listbox.yview()[0]>0:
+                self.assertEqual(a.messages[a.listbox.nearest(0)].id,top)
+            a.sync_chat()
+            self.assertEqual(insert.call_count,1)
+        a.show_page('config')
+        a.state.add(Message('Viewer','While hidden'))
+        a.tick();self.assertNotEqual(a.messages[0].text,'While hidden')
+        a.show_page('home');self.assertEqual(a.messages[0].text,'While hidden')
+
     def test_rounded_theme_assets_and_styles(self):
         from tkinter import ttk
         style=ttk.Style(self.root)

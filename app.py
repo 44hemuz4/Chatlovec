@@ -67,6 +67,11 @@ def priority():
         kernel.GetCurrentProcess.restype=wintypes.HANDLE
         kernel.SetPriorityClass.argtypes=[wintypes.HANDLE,wintypes.DWORD]
         kernel.SetPriorityClass(kernel.GetCurrentProcess(),0x4000)
+        # Keep the native window responsive without raising the priority of
+        # Vosk/PortAudio workers or the process as a whole.
+        kernel.GetCurrentThread.restype=wintypes.HANDLE
+        kernel.SetThreadPriority.argtypes=[wintypes.HANDLE,ctypes.c_int]
+        kernel.SetThreadPriority(kernel.GetCurrentThread(),1)
 
 class App:
     def __init__(self,root):
@@ -77,7 +82,8 @@ class App:
             self.cfg.update({k:v for k,v in loaded.items() if k in DEFAULT})
         except (OSError,ValueError,TypeError): pass
         self.state=ChatState();self.events=queue.Queue(maxsize=100);self.chat=None;self.speech=None;self.server=None
-        self.messages=[];self.last_ids=();self.hotkey_stop=threading.Event()
+        self.messages=[];self.last_ids=();self.chat_revision=-1;self.hotkey_stop=threading.Event();self._tick_job=None
+        self.device_events=queue.SimpleQueue();self.device_busy=False
         self.model_events=queue.SimpleQueue();self.model_busy=False;self.model_stop=threading.Event()
         self.update_events=queue.SimpleQueue();self.update_stop=threading.Event();self.update_busy=False;self.update_info=None;self.closing=False
         self.version=updater.local_version()
@@ -95,7 +101,7 @@ class App:
         self.login=tk.StringVar();self.token=tk.StringVar();self.test_text=tk.StringVar(value='Когда уже апнешь титана')
         self.build();self.refresh_devices();self.apply(silent=True);root.deiconify()
         self.root.protocol('WM_DELETE_WINDOW',self.close)
-        self.root.after(200,self.tick)
+        self.schedule_tick(120)
         self.root.after(4000,self.check_update)
         if os.name=='nt' and self.cfg.get('hotkey'): threading.Thread(target=self.hotkey,daemon=True).start()
     def style(self):
@@ -266,32 +272,40 @@ class App:
         return value[:lo]+'…'
 
     def full_text_on_hover(self,label,var,width):
-        tip=None
+        tip=None;pending=None
         def hide(*_):
-            nonlocal tip
+            nonlocal tip,pending
+            if pending is not None:
+                try: self.root.after_cancel(pending)
+                except tk.TclError: pass
+                pending=None
             if tip is not None:
                 old=tip;tip=None
                 try: old.destroy()
                 except tk.TclError: pass
-        def show(*_):
-            nonlocal tip
+        def show():
+            nonlocal tip,pending
+            pending=None
             value=var.get()
             if self._status_font.measure(' '.join(value.split()))<=width: return
-            hide()
-            # Draw the tooltip inside this window, avoiding separate native
-            # popups, a second event loop or opaque OS-dependent corners.
             tip=tk.Frame(self.root,bg=DIVIDER)
-            tk.Label(tip,text=value,bg=FIELD,fg=TEXT,justify='left',
+            content=tk.Label(tip,text=value,bg=FIELD,fg=TEXT,justify='left',
                      wraplength=min(460,self.root.winfo_width()-30),
-                     font=('Segoe UI',10),padx=12,pady=8).pack(padx=1,pady=1)
-            tip.update_idletasks()
+                     font=('Segoe UI',10),padx=12,pady=8)
+            content.pack(padx=1,pady=1)
+            # Measure the label itself; no nested GUI event loop on hover.
+            w,h=content.winfo_reqwidth()+2,content.winfo_reqheight()+2
             x=label.winfo_rootx()-self.root.winfo_rootx()
             y=label.winfo_rooty()-self.root.winfo_rooty()+label.winfo_height()+5
-            x=min(x,self.root.winfo_width()-tip.winfo_reqwidth()-8)
-            if y+tip.winfo_reqheight()>self.root.winfo_height():
-                y=label.winfo_rooty()-self.root.winfo_rooty()-tip.winfo_reqheight()-5
-            tip.place(x=max(0,x),y=max(0,y));tip.lift()
-        label.bind('<Enter>',show,add='+')
+            x=min(x,self.root.winfo_width()-w-8)
+            if y+h>self.root.winfo_height(): y=label.winfo_rooty()-self.root.winfo_rooty()-h-5
+            tip.place(x=max(0,x),y=max(0,y),width=w,height=h);tip.lift()
+        def hover(*_):
+            nonlocal pending
+            hide()
+            if self._status_font.measure(' '.join(var.get().split()))>width:
+                pending=self.root.after(350,show)
+        label.bind('<Enter>',hover,add='+')
         label.bind('<Leave>',hide,add='+')
         label.bind('<Unmap>',hide,add='+')
         label.bind('<Destroy>',hide,add='+')
@@ -310,18 +324,24 @@ class App:
         return label
 
     def show_page(self,key):
-        for item,frame in self.pages.items():
-            if item!=key: frame.grid_remove()
+        previous=getattr(self,'active_page',None)
+        if previous==key: return
+        # Map the destination first; never clear the entire container before
+        # displaying the next page. Update only the two nav buttons involved.
         page=self.pages[key]
-        page.grid()
-        self.page_title.set(dict(NAV_ITEMS)[key])
-        self.active_page=key
+        page.grid();page.tkraise()
+        if previous is None:
+            for item,frame in self.pages.items():
+                if item!=key: frame.grid_remove()
+        else:
+            self.pages[previous].grid_remove()
+            self.nav_buttons[previous].configure(style='Nav.TButton')
+        self.page_title.set(dict(NAV_ITEMS)[key]);self.active_page=key
+        self.nav_buttons[key].configure(style='Selected.Nav.TButton')
         if key=='home':
             self.live_label.pack(side='right',anchor='e')
-        else:
-            self.live_label.pack_forget()
-        for item,button in self.nav_buttons.items():
-            button.configure(style='Selected.Nav.TButton' if item==key else 'Nav.TButton')
+            self.sync_chat()
+        else: self.live_label.pack_forget()
 
     def build(self):
         # Shared top bar, then inset sidebar and page content on one grid.
@@ -433,20 +453,34 @@ class App:
                                   highlightthickness=0,padx=0,pady=3,height=2,width=1,
                                   font=self._preview_font,selectbackground=SELECTED,selectforeground=TEXT,takefocus=0)
         preview_scroll=ttk.Scrollbar(holder,command=self.preview_text.yview,style='Preview.Vertical.TScrollbar')
+        scroll_width=max(12,preview_scroll.winfo_reqwidth())
+        last_layout=None;pending_layout=None;layout_job=None
+        def apply_layout():
+            nonlocal last_layout,layout_job
+            layout_job=None
+            width,height=pending_layout
+            rows=max(1,(height-6)//line_height)
+            height=max(1,min(height,rows*line_height+6))
+            rect=(width,height)
+            if rect==last_layout: return
+            last_layout=rect
+            self.preview_text.place(x=0,y=0,width=max(1,width-scroll_width),height=height)
+            preview_scroll.place(x=max(0,width-scroll_width),y=0,width=scroll_width,height=height)
         def resize_preview(event):
-            rows=max(1,(event.height-6)//line_height)
-            height=min(event.height,rows*line_height+6)
-            scroll_width=max(12,preview_scroll.winfo_reqwidth())
-            self.preview_text.place(x=0,y=0,width=max(1,event.width-scroll_width),height=max(1,height))
-            preview_scroll.place(x=max(0,event.width-scroll_width),y=0,width=scroll_width,height=max(1,height))
+            nonlocal pending_layout,layout_job
+            pending_layout=(event.width,event.height)
+            if layout_job is None: layout_job=self.root.after_idle(apply_layout)
         holder.bind('<Configure>',resize_preview)
+        last_range=None
         def preview_scroll_changed(first,last):
+            nonlocal last_range
+            span=(float(first),float(last))
+            if span==last_range: return
+            last_range=span
             preview_scroll.set(first,last)
-            disabled=float(first)<=0 and float(last)>=1
+            disabled=span[0]<=0 and span[1]>=1
             if disabled!=preview_scroll.instate(['disabled']):
                 preview_scroll.state(['disabled'] if disabled else ['!disabled'])
-            style='Preview.Vertical.TScrollbar' if disabled else 'Vertical.TScrollbar'
-            if preview_scroll.cget('style')!=style: preview_scroll.configure(style=style)
         self.preview_text.configure(yscrollcommand=preview_scroll_changed)
         tk.Frame(card,bg=DIVIDER,height=1).grid(row=2,column=0,sticky='ew',pady=(12,10))
         self.show_message_button=ttk.Button(card,text='Показать сообщение',style='Accent.TButton',command=self.manual,state='disabled')
@@ -485,7 +519,8 @@ class App:
         device_row.pack(fill='x',pady=(0,8))
         self.device_box=ttk.Combobox(device_row,textvariable=self.vars['device'],state='readonly',width=12)
         self.device_box.pack(side='left',fill='x',expand=True)
-        ttk.Button(device_row,text='Обновить',command=self.refresh_devices).pack(side='left',padx=(6,0))
+        self.device_refresh=ttk.Button(device_row,text='Обновить',command=self.refresh_devices)
+        self.device_refresh.pack(side='left',padx=(6,0))
         mic_actions=ttk.Frame(mic,style='Panel.TFrame')
         mic_actions.pack(fill='x',pady=(0,8))
         ttk.Button(mic_actions,text='Включить распознавание',command=self.start_mic).pack(side='left',fill='x',expand=True)
@@ -668,12 +703,29 @@ class App:
     def copy(self):
         self.root.clipboard_clear();self.root.clipboard_append(self.url)
     def refresh_devices(self):
-        try:
-            import sounddevice as sd
-            values=['По умолчанию']+[f'{i}: {d["name"]}' for i,d in enumerate(sd.query_devices()) if d['max_input_channels']>0]
-            self.device_box['values']=values
-            if self.vars['device'].get() not in values: self.vars['device'].set(values[0])
-        except Exception as e: self.mic_status.set('Не удалось получить устройства: '+str(e))
+        if self.device_busy or self.closing: return
+        self.device_busy=True
+        if not self.vars['device'].get(): self.vars['device'].set('По умолчанию')
+        self.device_refresh.state(['disabled'])
+        def worker():
+            try:
+                import sounddevice as sd
+                values=['По умолчанию']+[f'{i}: {d["name"]}' for i,d in enumerate(sd.query_devices()) if d['max_input_channels']>0]
+                self.device_events.put(('ready',values))
+            except Exception as e:
+                self.device_events.put(('error',str(e)))
+        threading.Thread(target=worker,daemon=True).start()
+
+    def poll_devices(self):
+        try: kind,value=self.device_events.get_nowait()
+        except queue.Empty: return
+        self.device_busy=False;self.device_refresh.state(['!disabled'])
+        if kind=='ready':
+            self.device_box['values']=value
+            if self.vars['device'].get() not in value: self.vars['device'].set(value[0])
+        else:
+            self.mic_status.set('Не удалось получить устройства: '+str(value))
+
     def apply(self,silent=False):
         try:
             cfg={k:v.get() for k,v in self.vars.items()}
@@ -772,27 +824,80 @@ class App:
                         items=self.state.snapshot()
                         if items:self.state.show(items[-1])
         finally: u.UnregisterHotKey(None,1)
+    def sync_chat(self):
+        revision,snapshot=self.state.snapshot_since(self.chat_revision)
+        if snapshot is None: return False
+        self.chat_revision=revision
+        items=list(reversed(snapshot))
+        ids=tuple(m.id for m in items)
+        if ids==self.last_ids: return False
+        old_ids=list(self.last_ids);new_set=set(ids)
+        selection=self.listbox.curselection()
+        old_id=old_ids[selection[0]] if selection and selection[0]<len(old_ids) else None
+        top=self.listbox.nearest(0) if old_ids else 0
+        at_top=not old_ids or self.listbox.yview()[0]<=0
+        # Chat history keeps chronological order. Remove only vanished rows
+        # (deletion, expiry, bounded history), then insert only new messages.
+        for index in range(len(old_ids)-1,-1,-1):
+            if old_ids[index] not in new_set: self.listbox.delete(index)
+        existing=[mid for mid in old_ids if mid in new_set]
+        old_set=set(existing)
+        if existing!=[mid for mid in ids if mid in old_set]:
+            # Defensive fallback for a future non-chronological data source.
+            self.listbox.delete(0,'end')
+            if items: self.listbox.insert('end',*(f'{m.user}: {m.text}' for m in items))
+        else:
+            index=0
+            while index<len(items):
+                if ids[index] in old_set:
+                    index+=1;continue
+                end=index+1
+                while end<len(items) and ids[end] not in old_set: end+=1
+                self.listbox.insert(index,*(f'{m.user}: {m.text}' for m in items[index:end]))
+                index=end
+        if at_top:
+            self.listbox.yview_moveto(0)
+        else:
+            anchor=next((x for x in old_ids[top:] if x in new_set),None)
+            if anchor is not None: self.listbox.yview(ids.index(anchor))
+        desired=(ids.index(old_id),) if old_id in new_set else (0,) if items and not old_ids else ()
+        if self.listbox.curselection()!=desired:
+            self.listbox.selection_clear(0,'end')
+            if desired: self.listbox.selection_set(desired[0])
+        self.messages=items;self.last_ids=ids
+        self.update_message_preview()
+        return True
+
+    def schedule_tick(self,delay):
+        if self.closing: return
+        if self._tick_job is not None:
+            self.root.after_cancel(self._tick_job)
+        self._tick_job=self.root.after(delay,self.tick)
+
     def tick(self):
-        if not self.poll_updates(): return
-        self.poll_model()
-        for _ in range(50):
+        # Even a direct tick (e.g. tests) never creates a second polling loop.
+        if self._tick_job is not None:
+            self.root.after_cancel(self._tick_job);self._tick_job=None
+        if self.closing or not self.poll_updates(): return
+        self.poll_model();self.poll_devices()
+        latest={}
+        for _ in range(100):
             try:key,val=self.events.get_nowait()
             except queue.Empty:break
-            {'chat':self.chat_status,'mic':self.mic_status,'speech':self.heard,'match':self.match_status}[key].set(val)
-        items=list(reversed(self.state.snapshot()))
-        ids=tuple(m.id for m in items)
-        if ids!=self.last_ids:
-            selected=self.listbox.curselection()
-            old_id=self.messages[selected[0]].id if selected and selected[0]<len(self.messages) else None
-            self.listbox.delete(0,'end')
-            for m in items: self.listbox.insert('end',f'{m.user}: {m.text}')
-            if old_id in ids: self.listbox.selection_set(ids.index(old_id))
-            elif items and not self.messages: self.listbox.selection_set(0)
-            self.messages=items;self.last_ids=ids
-            self.update_message_preview()
-        self.root.after(300,self.tick)
+            latest[key]=val
+        variables={'chat':self.chat_status,'mic':self.mic_status,'speech':self.heard,'match':self.match_status}
+        for key,val in latest.items():
+            var=variables.get(key)
+            if var is not None and var.get()!=val: var.set(val)
+        visible=getattr(self,'active_page',None)=='home' and self.root.state()!='iconic'
+        if visible: self.sync_chat()
+        active=bool(self.chat and self.chat.is_alive() or self.speech and self.speech.is_alive() or self.model_busy or self.update_busy or self.device_busy)
+        self.schedule_tick(120 if visible and active else 250 if visible or active else 500)
+
     def close(self):
         self.closing=True;self.update_stop.set()
+        if self._tick_job is not None:
+            self.root.after_cancel(self._tick_job);self._tick_job=None
         while True:
             try: kind,value=self.update_events.get_nowait()
             except queue.Empty: break

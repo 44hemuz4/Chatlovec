@@ -12,7 +12,7 @@ import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qs
 
 ROOT = Path(__file__).resolve().parent
 BOTS = {'nightbot','streamelements','streamlabs','moobot','fossabot','sery_bot','wizebot'}
@@ -33,10 +33,13 @@ class Message:
     def public(self):
         return {k:getattr(self,k) for k in ('user','text','color','badges','id','emotes')}
 
-def score(spoken, target):
-    a,b = normalize(spoken),normalize(target)
-    aw,bw = a.split()[-45:],b.split()
+def score(spoken,target):
+    aw=normalize(spoken).split()[-45:]
     a=' '.join(aw)
+    return _score_words(a,aw,set(aw),normalize(target))
+
+def _score_words(a,aw,awset,b):
+    bw=b.split()
     if len(bw)>35: return 0.0
     if len(aw)<2 or len(bw)<2 or len(b)<10:
         return 0.0
@@ -44,15 +47,15 @@ def score(spoken, target):
         return 0.0
     if b in a and (' '+b+' ') in (' '+a+' '):
         return 1.0
-    # Compare windows, not a long entire sentence containing streamer's commentary.
-    if len(set(aw)&set(bw))/max(len(set(bw)),1)<.34: return 0.0
-    best = 0.0
-    for length in range(max(2,len(bw)-1), min(len(aw),len(bw)+2)+1):
+    # Reuse the token sets instead of rebuilding them for each window.
+    bset=set(bw)
+    if len(awset&bset)/max(len(bset),1)<.34: return 0.0
+    best=0.0
+    for length in range(max(2,len(bw)-1),min(len(aw),len(bw)+2)+1):
         for i in range(len(aw)-length+1):
             window=aw[i:i+length]
-            overlap=len(set(window)&set(bw))/max(len(set(bw)),1)
-            if overlap < .34:
-                continue
+            overlap=len(set(window)&bset)/max(len(bset),1)
+            if overlap<.34: continue
             ratio=difflib.SequenceMatcher(None,' '.join(window),b,autojunk=False).ratio()
             best=max(best,.65*ratio+.35*overlap)
     return best
@@ -60,6 +63,8 @@ def score(spoken, target):
 class ChatState:
     def __init__(self):
         self.lock=threading.RLock()
+        self.changed=threading.Condition(self.lock)
+        self.chat_revision=0
         self.messages=collections.deque(maxlen=150)
         self.shown=collections.deque(maxlen=300)
         self.current=None
@@ -69,18 +74,26 @@ class ChatState:
         self.settings={'duration':7,'threshold':.82,'age':90,'theme':'neon','size':100,'position':'bottom-left','cooldown':4,'emotes':True}
     def configure(self,settings):
         with self.lock:
-            self.settings.update(settings)
-            self.version+=1
+            if any(self.settings.get(k)!=v for k,v in settings.items()):
+                self.settings.update(settings)
+                self.version+=1
+                self.changed.notify_all()
     def add(self,msg):
         if msg.user.lower() not in BOTS and not msg.text.lstrip().startswith(('!','/')) and msg.text.strip():
             with self.lock:
                 if not any(x.id==msg.id for x in self.messages):
                     self.messages.append(msg)
+                    self.chat_revision+=1
     def snapshot(self):
         with self.lock:
             return list(self.messages)
+    def snapshot_since(self,revision):
+        with self.lock:
+            if self.chat_revision==revision: return revision,None
+            return self.chat_revision,list(self.messages)
     def clear_chat(self):
         with self.lock:
+            if self.messages: self.chat_revision+=1
             self.messages.clear()
             self.shown.clear()
             self.hide()
@@ -88,7 +101,9 @@ class ChatState:
         def match(m):
             return (mid is not None and m.id==mid) or (user is not None and m.user.lower()==user.lower())
         with self.lock:
-            self.messages=collections.deque((m for m in self.messages if not match(m)),maxlen=150)
+            remaining=collections.deque((m for m in self.messages if not match(m)),maxlen=150)
+            if len(remaining)!=len(self.messages): self.chat_revision+=1
+            self.messages=remaining
             if self.current and match(self.current):
                 self.hide()
     def show(self,msg):
@@ -98,11 +113,14 @@ class ChatState:
             self.last=time.monotonic()
             self.shown.append(msg.id)
             self.version+=1
+            self.changed.notify_all()
     def hide(self):
         with self.lock:
+            if self.current is None and not self.until: return
             self.current=None
             self.until=0
             self.version+=1
+            self.changed.notify_all()
     def match(self,spoken,partial=False):
         spoken=normalize(spoken)
         if len(spoken.split())<2: return None
@@ -111,7 +129,8 @@ class ChatState:
             if time.monotonic()-self.last<float(self.settings['cooldown']): return None
             candidates=[m for m in self.messages if time.monotonic()-m.at<=float(self.settings['age']) and m.id not in self.shown]
             threshold=float(self.settings['threshold'])
-        ranked=sorted(((score(spoken,m.text),m) for m in candidates),key=lambda p:p[0],reverse=True)
+        aw=spoken.split()[-45:];a=' '.join(aw);awset=set(aw)
+        ranked=sorted(((_score_words(a,aw,awset,normalize(m.text)),m) for m in candidates),key=lambda p:p[0],reverse=True)
         if not ranked: return None
         confidence,msg=ranked[0]
         if confidence < min(.99,threshold+(.08 if partial else 0)): return None
@@ -120,6 +139,19 @@ class ChatState:
             if time.monotonic()-self.last<float(self.settings['cooldown']) or msg.id in self.shown or not any(m.id==msg.id for m in self.messages): return None
             self.show(msg)
         return msg,confidence
+    def wait_payload(self,since,timeout=3.0):
+        # One sleeping request per OBS source, woken by an actual state change
+        # or the precise expiry time. Old /state clients still work.
+        end=time.monotonic()+max(0,min(timeout,4.0))
+        with self.changed:
+            while True:
+                data=self.payload()
+                if data['version']!=since: return data
+                now=time.monotonic()
+                remaining=end-now
+                if remaining<=0: return data
+                if self.current: remaining=min(remaining,max(0,self.until-now))
+                self.changed.wait(remaining)
     def payload(self):
         with self.lock:
             if self.current and time.monotonic()>=self.until:
@@ -226,9 +258,16 @@ class OverlayServer(ThreadingHTTPServer):
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args): pass
     def do_GET(self):
-        path=urlsplit(self.path).path
+        url=urlsplit(self.path);path=url.path
         if path=='/state':
-            data=json.dumps(self.server.state.payload(),ensure_ascii=False).encode()
+            query=parse_qs(url.query)
+            try:
+                since=int(query.get('since',['-1'])[0])
+                timeout=float(query.get('wait',['0'])[0])
+            except (ValueError,TypeError):
+                since,timeout=-1,0
+            payload=self.server.state.wait_payload(since,timeout) if 0<timeout<=4 else self.server.state.payload()
+            data=json.dumps(payload,ensure_ascii=False).encode()
             mime='application/json; charset=utf-8'
         elif path in ('/','/overlay','/preview'):
             data=(ROOT/'overlay'/'index.html').read_bytes()
