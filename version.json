@@ -25,7 +25,7 @@
     "setup_model.py": "f637c0da81614429a04f747fe24727d8a42e5bb9e516efd105adc40177120ba8",
     "speech.py": "32e6a8e282ba2174c776e960f821de576406a1301befb397c2d47b2da51ed7ee",
     "tests/test_core.py": "deb8f4c881c510767fe42598c87164b4243a5488bf4a27a760f85aea5661f0a9",
-    "tests/test_glass.py": "120e0332e31d87b7632dad4af0ba0d3e04262885a300508bec42b40b3440403d",
+    "tests/test_glass.py": "06459a562c329f3a433de9741e5108de4fcdb626bddd14b9e3af0af4a16d6ee3",
     "tests/test_overlay.js": "991b6ee45f28b444f385319f0268033dc4c608001b2ceaa4f73b4fc211df59c6",
     "tests/test_setup_model.py": "88b6b517c91a22349a17a2dd6d1cd32e73771ccdf2267083650ece550607ac3b",
     "tests/test_shutdown.py": "a3de3f1280425852381ebe92554f70f6efcd0db2a6afd40dbc8087ef6d64cf83",

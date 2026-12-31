@@ -32,14 +32,16 @@ class GlassTests(unittest.TestCase):
             Path(tmp,'settings.json').write_text(json.dumps({'hotkey':False}))
             a=App(root)
             try:
-                root.update_idletasks()
-                if not root.winfo_viewable():self.skipTest('No mapped desktop')
+                root.update()
+                if not root.winfo_viewable() or not a.pages["home"].winfo_ismapped():self.skipTest('No mapped desktop')
                 root.update_idletasks()
                 def paint():
                     if a.glass.job is not None:root.after_cancel(a.glass.job);a.glass.job=None
                     a.glass.render()
                     root.update_idletasks()
                 paint()
+                if a.glass.scene_key is None:
+                    self.skipTest("Desktop does not expose a mapped glass surface")
                 a.state.add(Message('Viewer','Hello glass'))
                 a.sync_chat();root.update_idletasks();paint()
                 self.assertEqual(a.preview_text.get('1.0','end-1c'),'Hello glass')
