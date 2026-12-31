@@ -58,7 +58,7 @@ class WindowTest(unittest.TestCase):
             self.assertEqual(self.app.page_title.get(), label)
             self.assertTrue(str(self.app.nav_buttons[key].cget('style')).endswith('Selected.Nav.TButton'))
             for other, frame in self.app.pages.items():
-                self.assertEqual(frame.winfo_manager() == 'grid', other == key)
+                self.assertEqual(frame.winfo_manager() == 'place', other == key)
             page = self.app.pages[key]
             # Windows hosted runners may not map a top-level window to a visible
             # desktop. The grid manager still verifies navigation; actual pixel

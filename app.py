@@ -15,6 +15,7 @@ from speech import Speech
 from setup_model import install_model, model_ready, SOURCES, ARCHIVE
 import updater
 from tools import windows_integration as win
+from tools.page_transition import PageTransition
 from assets.glass import ThemeAssets, png_image as _png_image, rgb as _rgb, ui_scale
 
 ROOT=Path(__file__).resolve().parent
@@ -392,22 +393,21 @@ class App:
     def show_page(self,key):
         previous=getattr(self,'active_page',None)
         if previous==key: return
-        # Map the destination first; never clear the entire container before
-        # displaying the next page. Update only the two nav buttons involved.
-        page=self.pages[key]
-        page.grid();page.tkraise()
+        self.page_transition.finish()
+        # Update the destination before mapping it so the list never appears
+        # one row at a time during navigation.
+        if key=='home':
+            self.sync_chat()
+            self.live_label.pack(side='right',anchor='e')
+        else: self.live_label.pack_forget()
         if previous is None:
-            for item,frame in self.pages.items():
-                if item!=key: frame.grid_remove()
+            for frame in self.pages.values(): frame.grid_remove()
         else:
-            self.pages[previous].grid_remove()
+            self.pages[previous].place_forget()
             self._nav_style(self.nav_buttons[previous],'Nav.TButton')
         self.page_title.set(dict(NAV_ITEMS)[key]);self.active_page=key
         self._nav_style(self.nav_buttons[key],'Selected.Nav.TButton')
-        if key=='home':
-            self.live_label.pack(side='right',anchor='e')
-            self.sync_chat()
-        else: self.live_label.pack_forget()
+        self.page_transition.show(self.pages[key],animate=previous is not None)
 
     def build(self):
         # Reference: flat text navigation, fine underline, open background.
@@ -456,6 +456,7 @@ class App:
         container.pack(fill='both',expand=True)
         container.rowconfigure(0,weight=1);container.columnconfigure(0,weight=1)
         self.pages={}
+        self.page_transition=PageTransition(self.root)
         for key,_ in NAV_ITEMS:
             page=ttk.Frame(container)
             page.grid(row=0,column=0,sticky='nsew')
@@ -1020,6 +1021,7 @@ class App:
         self.state.hide()
         deadline=time.monotonic()+4
         try:
+            self.page_transition.finish()
             self.root.withdraw()
             for task in self.root.tk.call('after','info'):
                 self.root.after_cancel(task)
