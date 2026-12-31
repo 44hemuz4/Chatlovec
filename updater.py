@@ -52,6 +52,7 @@ def parse_manifest(raw):
     return obj
 
 def get(url, limit, stop=None):
+    if stop and stop.is_set(): raise InterruptedError("Обновление отменено.")
     req = urllib.request.Request(url, headers={"User-Agent":"ChatLovec-Updater/1.1","Accept":"application/vnd.github+json"})
     with urllib.request.urlopen(req, timeout=15) as response:
         chunks=[]; total=0

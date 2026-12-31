@@ -1,5 +1,7 @@
 """Smoke-test all pages and value mappings when a graphical display is available."""
 import tempfile
+import threading
+import socket
 import tkinter as tk
 import unittest
 from pathlib import Path
@@ -16,9 +18,11 @@ class WindowTest(unittest.TestCase):
         except tk.TclError as exc:
             self.skipTest(f"No graphical display: {exc}")
         def close_window():
-            for task in self.root.tk.call('after','info'):
-                self.root.after_cancel(task)
-            self.root.destroy()
+            try:
+                for task in self.root.tk.call('after','info'):
+                    self.root.after_cancel(task)
+                self.root.destroy()
+            except tk.TclError: pass
         self.addCleanup(close_window)
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -129,6 +133,22 @@ class WindowTest(unittest.TestCase):
         a.state.add(Message('Viewer','While hidden'))
         a.tick();self.assertNotEqual(a.messages[0].text,'While hidden')
         a.show_page('home');self.assertEqual(a.messages[0].text,'While hidden')
+
+    def test_close_cancels_workers_and_releases_port(self):
+        a=self.app;port=a.server.server_port
+        worker=a.start_worker(a.model_stop.wait,'test-model',daemon=False)
+        update=a.start_worker(a.update_stop.wait,'test-update',daemon=False)
+        a.close()
+        self.assertTrue(a.closing)
+        self.assertTrue(a.hotkey_stop.is_set())
+        self.assertTrue(a.model_stop.is_set())
+        self.assertTrue(a.update_stop.is_set())
+        self.assertFalse(worker.is_alive())
+        self.assertFalse(update.is_alive())
+        self.assertIsNone(a._tick_job)
+        with socket.socket() as sock:
+            self.assertNotEqual(sock.connect_ex(('127.0.0.1',port)),0)
+        a.close()  # idempotent
 
     def test_rounded_theme_assets_and_styles(self):
         from tkinter import ttk

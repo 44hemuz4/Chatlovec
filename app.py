@@ -7,6 +7,7 @@ import shutil
 import struct
 import zlib
 import threading
+import time
 import tkinter as tk
 from tkinter import ttk,messagebox,font as tkfont
 import webbrowser
@@ -73,9 +74,35 @@ def priority():
         kernel.SetThreadPriority.argtypes=[wintypes.HANDLE,ctypes.c_int]
         kernel.SetThreadPriority(kernel.GetCurrentThread(),1)
 
+def acquire_instance(path):
+    """Hold an OS-owned lock until process exit; a stale file is harmless."""
+    handle=Path(path).open('a+b')
+    try:
+        # Windows allows byte-range locks past EOF; POSIX locks the file.
+        handle.seek(0)
+        if os.name=='nt':
+            import msvcrt
+            msvcrt.locking(handle.fileno(),msvcrt.LK_NBLCK,1)
+        else:
+            import fcntl
+            fcntl.flock(handle.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB)
+    except OSError:
+        handle.close()
+        return None
+    return handle
+
+
+def arm_exit_guard(seconds=6):
+    """Last resort: terminate only this process if shutdown ever stalls."""
+    def watchdog():
+        time.sleep(seconds)
+        os._exit(0)
+    threading.Thread(target=watchdog,daemon=True,name='ChatLovec-exit-guard').start()
+
+
 class App:
-    def __init__(self,root):
-        self.root=root
+    def __init__(self,root,exit_guard=None):
+        self.root=root;self.exit_guard=exit_guard;self.workers=[]
         self.cfg=DEFAULT.copy()
         try:
             loaded=json.loads(SETTINGS.read_text(encoding='utf-8'))
@@ -103,7 +130,13 @@ class App:
         self.root.protocol('WM_DELETE_WINDOW',self.close)
         self.schedule_tick(120)
         self.root.after(4000,self.check_update)
-        if os.name=='nt' and self.cfg.get('hotkey'): threading.Thread(target=self.hotkey,daemon=True).start()
+        if os.name=='nt' and self.cfg.get('hotkey'): self.start_worker(self.hotkey,'hotkey')
+    def start_worker(self,target,name,daemon=True):
+        self.workers=[t for t in self.workers if t.is_alive()]
+        thread=threading.Thread(target=target,daemon=daemon,name='ChatLovec-'+name)
+        self.workers.append(thread);thread.start()
+        return thread
+
     def style(self):
         s=ttk.Style(self.root)
         s.theme_use('clam')
@@ -665,7 +698,7 @@ class App:
         def worker():
             try: self.update_events.put(('checked',updater.check(stop=self.update_stop)))
             except Exception as e: self.update_events.put(('error',str(e)))
-        threading.Thread(target=worker,daemon=True).start()
+        self.start_worker(worker,'update-check')
     def install_update(self):
         if self.update_busy or not self.update_info: return
         if not messagebox.askyesno('Обновление',f'Установить версию {self.update_info[2]}? Чат, микрофон и источник OBS ненадолго остановятся. Настройки и модель сохранятся.'): return
@@ -677,7 +710,7 @@ class App:
                 if self.update_stop.is_set(): shutil.rmtree(work,ignore_errors=True)
                 else: self.update_events.put(('ready',work))
             except Exception as e: self.update_events.put(('error',str(e)))
-        threading.Thread(target=worker,daemon=False).start()
+        self.start_worker(worker,'update-download',daemon=False)
     def poll_updates(self):
         while True:
             try: kind,value=self.update_events.get_nowait()
@@ -714,7 +747,7 @@ class App:
                 self.device_events.put(('ready',values))
             except Exception as e:
                 self.device_events.put(('error',str(e)))
-        threading.Thread(target=worker,daemon=True).start()
+        self.start_worker(worker,'devices')
 
     def poll_devices(self):
         try: kind,value=self.device_events.get_nowait()
@@ -735,7 +768,12 @@ class App:
             self.cfg=cfg
             self.state.configure({**{k:cfg[k] for k in ('duration','age','theme','size','position','cooldown','emotes')},'threshold':cfg['threshold']/100})
             if self.speech: self.speech.gate=cfg['gate']
-            SETTINGS.write_text(json.dumps(cfg,ensure_ascii=False,indent=2),encoding='utf-8')
+            # Replace atomically so forced shutdown cannot truncate settings.
+            tmp=SETTINGS.with_suffix('.json.tmp')
+            try:
+                tmp.write_text(json.dumps(cfg,ensure_ascii=False,indent=2),encoding='utf-8')
+                os.replace(tmp,SETTINGS)
+            finally: tmp.unlink(missing_ok=True)
             if not silent and hasattr(self,'save_status'): self.save_status.set('Настройки сохранены')
             return True
         except Exception as e:
@@ -768,7 +806,7 @@ class App:
                     self.model_events.put(('ready',None))
                 except InterruptedError: self.model_events.put(('cancelled',None))
                 except Exception as e: self.model_events.put(('error',str(e)))
-            threading.Thread(target=worker,daemon=False).start()
+            self.start_worker(worker,'model-download',daemon=False)
             return
         self.launch_mic()
     def launch_mic(self):
@@ -895,17 +933,53 @@ class App:
         self.schedule_tick(120 if visible and active else 250 if visible or active else 500)
 
     def close(self):
-        self.closing=True;self.update_stop.set()
-        if self._tick_job is not None:
-            self.root.after_cancel(self._tick_job);self._tick_job=None
+        if self.closing: return
+        self.closing=True
+        if self.exit_guard: self.exit_guard()
+        # Cancel all producers before doing UI or disk work.
+        self.update_stop.set();self.model_stop.set();self.hotkey_stop.set()
+        if self.chat: self.chat.stop()
+        if self.speech: self.speech.stop()
+        self.state.hide()
+        deadline=time.monotonic()+4
+        try:
+            self.root.withdraw()
+            for task in self.root.tk.call('after','info'):
+                self.root.after_cancel(task)
+            self._tick_job=None
+            self.apply(silent=True)
+        except tk.TclError:
+            pass
+        finally:
+            try: self.root.destroy()
+            except tk.TclError: pass
+        if self.server:
+            self.server.shutdown();self.server.server_close()
+        # Wait within a shared budget, not four seconds per worker.
+        for worker in [self.chat,self.speech,*self.workers]:
+            if worker and worker.is_alive():
+                worker.join(max(0,deadline-time.monotonic()))
+        # Drain after joining: a download may have completed during close.
         while True:
             try: kind,value=self.update_events.get_nowait()
             except queue.Empty: break
             if kind=='ready': shutil.rmtree(value,ignore_errors=True)
-        self.apply(silent=True);self.disconnect();self.stop_mic();self.hotkey_stop.set();self.root.destroy()
-        if self.server: self.server.shutdown();self.server.server_close()
+
 
 if __name__=='__main__':
-    root=tk.Tk()
-    try: app=App(root);root.mainloop()
-    except Exception as e: messagebox.showerror('ЧатЛовец',str(e));raise
+    root=tk.Tk();root.withdraw()
+    instance=acquire_instance(ROOT/'.chatlovec.lock')
+    if instance is None:
+        messagebox.showinfo('ЧатЛовец','ЧатЛовец уже запущен. Закрой предыдущее окно перед повторным запуском.')
+        root.destroy()
+        raise SystemExit(0)
+    # Keep the lock handle alive until the process itself exits, including
+    # interpreter shutdown. The OS releases it even after forced termination.
+    app=None
+    try:
+        app=App(root,exit_guard=arm_exit_guard);root.mainloop()
+    except Exception as e:
+        messagebox.showerror('ЧатЛовец',str(e));raise
+    finally:
+        if app is not None: app.close()
+        else: arm_exit_guard()

@@ -185,8 +185,9 @@ class TwitchClient(threading.Thread):
         self.sock=None
     def stop(self):
         self.stop_event.set()
-        if self.sock:
-            try: self.sock.shutdown(socket.SHUT_RDWR)
+        sock=self.sock
+        if sock:
+            try: sock.shutdown(socket.SHUT_RDWR)
             except OSError: pass
     def send(self,s):
         self.sock.sendall((s+'\r\n').encode())
@@ -196,8 +197,10 @@ class TwitchClient(threading.Thread):
             try:
                 self.status('chat','Подключение к Twitch…')
                 with socket.create_connection(('irc.chat.twitch.tv',6697),timeout=10) as raw:
+                    if self.stop_event.is_set(): return
                     with ssl.create_default_context().wrap_socket(raw,server_hostname='irc.chat.twitch.tv') as sock:
                         self.sock=sock
+                        if self.stop_event.is_set(): return
                         sock.settimeout(1)
                         if self.token:
                             self.send('PASS '+ (self.token if self.token.startswith('oauth:') else 'oauth:'+self.token))

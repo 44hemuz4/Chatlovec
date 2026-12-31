@@ -41,6 +41,7 @@ class Speech(threading.Thread):
                 rate=16000
             except Exception:
                 rate=int(sd.query_devices(self.device,'input')['default_samplerate'])
+            if self.stop_event.is_set(): return
             rec=KaldiRecognizer(model,rate)
             rec.SetWords(False)
             voiced_until=0
@@ -48,6 +49,7 @@ class Speech(threading.Thread):
             last_partial=''
             last_check=0
             pre=__import__('collections').deque(maxlen=2)
+            if self.stop_event.is_set(): return
             with sd.RawInputStream(device=self.device,samplerate=rate,blocksize=int(rate*.10),dtype='int16',channels=1,callback=self.callback,latency='high'):
                 self.status('mic',f'Микрофон активен · {rate//1000} кГц · экономный режим')
                 while not self.stop_event.is_set():
