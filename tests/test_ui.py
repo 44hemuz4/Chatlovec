@@ -68,6 +68,24 @@ class WindowTest(unittest.TestCase):
                 self.assertGreaterEqual(page.winfo_width(), page.winfo_reqwidth())
                 self.assertGreaterEqual(page.winfo_height(), page.winfo_reqheight())
 
+    def test_brand_and_desktop_shortcut(self):
+        import time
+        a=self.app
+        self.assertIsNotNone(a.brand_icon)
+        self.assertEqual(a.brand_icon.width(),32)
+        a.show_page('config')
+        with patch('app.win.create_desktop_shortcut',return_value=Path('ЧатЛовец.lnk')) as create:
+            a.create_shortcut()
+            self.assertTrue(a.shortcut_pending)
+            self.assertIn('disabled',a.shortcut_button.state())
+            a.create_shortcut()
+            deadline=time.monotonic()+3
+            while a.shortcut_pending and time.monotonic()<deadline:
+                a.poll_shortcut();time.sleep(.01)
+            self.assertFalse(a.shortcut_pending)
+            self.assertEqual(a.shortcut_status.get(),'Ярлык создан или обновлён')
+            create.assert_called_once()
+
     def test_settings_use_stable_internal_values(self):
         self.app.show_page('config')
         frame=self.app.pages['config']

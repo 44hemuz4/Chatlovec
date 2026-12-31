@@ -14,6 +14,7 @@ from core import ChatState,Message,TwitchClient,OverlayServer
 from speech import Speech
 from setup_model import install_model, model_ready, SOURCES, ARCHIVE
 import updater
+from tools import windows_integration as win
 from assets.glass import ThemeAssets, png_image as _png_image, rgb as _rgb, ui_scale
 
 ROOT=Path(__file__).resolve().parent
@@ -114,6 +115,7 @@ class App:
         self.state=ChatState();self.events=queue.Queue(maxsize=100);self.chat=None;self.speech=None;self.server=None
         self.messages=[];self.last_ids=();self.chat_revision=-1;self.hotkey_stop=threading.Event();self._tick_job=None
         self.device_events=queue.SimpleQueue();self.device_busy=False
+        self.shortcut_events=queue.SimpleQueue();self.shortcut_pending=False
         self.model_events=queue.SimpleQueue();self.model_busy=False;self.model_stop=threading.Event()
         self.update_events=queue.SimpleQueue();self.update_stop=threading.Event();self.update_busy=False;self.update_info=None;self.closing=False
         self.version=updater.local_version()
@@ -124,6 +126,17 @@ class App:
         if not self.server: raise RuntimeError('Не удалось запустить локальный оверлей: порты 17841–17850 заняты.')
         self.url=f'http://127.0.0.1:{self.server.server_port}/overlay'
         root.withdraw();root.title(f'ЧатЛовец {self.version}');root.geometry('1120x800');root.minsize(980,740);root.configure(bg=BG)
+        # Load the small fixed brand mark once, retaining a Tk reference.
+        # Windows uses the multi-resolution .ico for its native window/taskbar.
+        self.brand_icon=None
+        try:
+            self.brand_icon=tk.PhotoImage(master=root,file=str(win.MARK_PATH))
+            root.iconphoto(True,self.brand_icon)
+        except (OSError,tk.TclError):
+            pass
+        if os.name=='nt':
+            try: root.iconbitmap(default=str(win.ICON_PATH))
+            except (OSError,tk.TclError): pass
         self.style()
         self.vars={k:(tk.BooleanVar(value=v) if isinstance(v,bool) else tk.StringVar(value=v)) for k,v in self.cfg.items()}
         self.chat_status=tk.StringVar(value='Чат отключён');self.mic_status=tk.StringVar(value='Микрофон отключён' if model_ready() else 'Включи распознавание, чтобы скачать модель')
@@ -410,7 +423,11 @@ class App:
         self.theme_button=ttk.Button(header,text='Светлая тема' if self.ui_theme=='dark' else 'Тёмная тема',
                                      style='Theme.TButton',command=self.change_ui_theme)
         self.theme_button.pack(side='right')
-        ttk.Label(header,text='ЧатЛовец',style='Brand.TLabel').pack(side='right',padx=18)
+        brand=ttk.Frame(header)
+        brand.pack(side='right',padx=18)
+        if self.brand_icon is not None:
+            ttk.Label(brand,image=self.brand_icon,style='Brand.TLabel').pack(side='left',padx=(0,7))
+        ttk.Label(brand,text='ЧатЛовец',style='Brand.TLabel').pack(side='left')
 
         main=ttk.Frame(self.root)
         main.grid(row=1,column=0,sticky='nsew',padx=34,pady=(0,22))
@@ -651,11 +668,37 @@ class App:
         ttk.Checkbutton(system,text='Горячая клавиша Ctrl+Alt+M',variable=self.vars['hotkey'],style='Panel.TCheckbutton').pack(anchor='w')
         ttk.Checkbutton(system,text='Низкий приоритет Windows',variable=self.vars['low_priority'],style='Panel.TCheckbutton').pack(anchor='w')
         ttk.Label(system,text='Эти две настройки вступят в силу после перезапуска.',style='PanelMuted.TLabel').pack(anchor='w',pady=(6,0))
+        shortcut_row=ttk.Frame(system,style='Panel.TFrame')
+        shortcut_row.pack(fill='x',pady=(12,0))
+        self.shortcut_status=tk.StringVar()
+        self.shortcut_button=ttk.Button(shortcut_row,text='Создать ярлык на рабочем столе',
+                                        command=self.create_shortcut,state='normal' if os.name=='nt' else 'disabled')
+        self.shortcut_button.pack(side='left')
+        ttk.Label(shortcut_row,textvariable=self.shortcut_status,style='PanelMuted.TLabel').pack(side='left',padx=12)
         row=ttk.Frame(page)
         row.grid(row=2,column=0,columnspan=2,sticky='ew')
         self.save_status=tk.StringVar()
         ttk.Button(row,text='Сохранить настройки',style='PageAccent.TButton',command=self.save_settings).pack(side='left')
         ttk.Label(row,textvariable=self.save_status,foreground=MINT).pack(side='left',padx=12)
+
+    def create_shortcut(self):
+        if self.closing or self.shortcut_pending: return
+        self.shortcut_pending=True
+        self.shortcut_button.configure(state='disabled')
+        self.shortcut_status.set('Создаю ярлык…')
+        def work():
+            try: self.shortcut_events.put((True,str(win.create_desktop_shortcut(ROOT))))
+            except Exception as exc: self.shortcut_events.put((False,str(exc)))
+        self.start_worker(work,'desktop-shortcut')
+
+    def poll_shortcut(self):
+        try: ok,detail=self.shortcut_events.get_nowait()
+        except queue.Empty: return
+        self.shortcut_pending=False
+        self.shortcut_button.configure(state='normal' if os.name=='nt' else 'disabled')
+        self.shortcut_status.set('Ярлык создан или обновлён' if ok else 'Не удалось создать ярлык')
+        if not ok and not self.closing:
+            messagebox.showerror('Ярлык ЧатЛовца',detail,parent=self.root)
 
     def save_settings(self):
         self.save_status.set('Настройки сохранены' if self.apply() else '')
@@ -944,7 +987,7 @@ class App:
         if self._tick_job is not None:
             self.root.after_cancel(self._tick_job);self._tick_job=None
         if self.closing or not self.poll_updates(): return
-        self.poll_model();self.poll_devices()
+        self.poll_model();self.poll_devices();self.poll_shortcut()
         latest={}
         for _ in range(100):
             try:key,val=self.events.get_nowait()
@@ -956,7 +999,7 @@ class App:
             if var is not None and var.get()!=val: var.set(val)
         visible=getattr(self,'active_page',None)=='home' and self.root.state()!='iconic'
         if visible: self.sync_chat()
-        active=bool(self.chat and self.chat.is_alive() or self.speech and self.speech.is_alive() or self.model_busy or self.update_busy or self.device_busy)
+        active=bool(self.chat and self.chat.is_alive() or self.speech and self.speech.is_alive() or self.model_busy or self.update_busy or self.device_busy or self.shortcut_pending)
         self.schedule_tick(120 if visible and active else 250 if visible or active else 500)
 
     def close(self):
@@ -994,6 +1037,7 @@ class App:
 
 
 if __name__=='__main__':
+    win.set_app_id()
     root=tk.Tk();root.withdraw()
     instance=acquire_instance(ROOT/'.chatlovec.lock')
     if instance is None:

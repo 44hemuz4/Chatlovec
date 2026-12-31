@@ -1,14 +1,16 @@
 {
-  "version": "1.4.1",
+  "version": "1.4.2",
   "files": {
     ".gitattributes": "705fd4d6451a31d36b3df7de96f83f30ac976c9b4a6d1e51671d8e2f33e2d0da",
     ".gitignore": "a2401ea1715cb0f6d5b3f2d348ac49331d9d2d5fa1653b9c0192b8a3825a1558",
-    "CHANGELOG.md": "76c3301f39c841bbfe94138e0888710558f4c4d5d7cf17f20e0179f7125f4e35",
+    "CHANGELOG.md": "f82f60931c3644655cb98857d47569ffa807f58ccd2320ea13ab4f5695c2424d",
     "DEBUG.bat": "ba6110feaf7eea1d7372670a6ad0dfa30ab744fa43afa8cf1bd969ef8f7174fc",
     "INSTALL.bat": "7481c9332bd028c63c3ef09ff7534e3ee748964ca1775a9ca01d8f3960078122",
-    "README.md": "43f6cc731d2e1126b86302bdd37623aceb1821e91970467ca378f2a0c467a48c",
-    "START.bat": "9ccc1ca4347ae66bd9775b67831329947669facda6ab8eda49c8c03155a02dcc",
-    "app.py": "c19a929727b1ffa148dad2b19b7fba603ad7896448fc324d25aa9530d7be51aa",
+    "README.md": "e4e24d027c75eb07d8d2c40fb6e6cd729f9979f0842f6fddc04964bbef19c50f",
+    "START.bat": "debf5db68a00e72154eb091055d5ac58a711c7ef528c2a788e2a55e2ec805e3c",
+    "app.py": "07c8221771fee30fbdb1c3d44e8c64678ba4076ddfd9ffddd3fd7346be27e417",
+    "assets/chatlovec-mark.png": "c81724b604e456b3d18c41e1912a45f7ddcba74acde82b89e80f868377e0ef68",
+    "assets/chatlovec.ico": "3641b5f0738527f974226b85012973d9b37eb041ec38cc8f24e76cd4928d7e55",
     "assets/glass.py": "3f2053dc399ef015038d1a696d1366f2f4eb3d50a59aa3266690b044d97e7d5f",
     "core.py": "c38cd404618303fe8dd2be3385b4b18c45ed21fe0c08f20743e7e3f88429067f",
     "docs/DESIGN_SYSTEM.md": "e31bc74043a35130752aad3877f52d6a241a193f3948fa440858ef089211b543",
@@ -29,9 +31,12 @@
     "tests/test_overlay.js": "991b6ee45f28b444f385319f0268033dc4c608001b2ceaa4f73b4fc211df59c6",
     "tests/test_setup_model.py": "88b6b517c91a22349a17a2dd6d1cd32e73771ccdf2267083650ece550607ac3b",
     "tests/test_shutdown.py": "a3de3f1280425852381ebe92554f70f6efcd0db2a6afd40dbc8087ef6d64cf83",
-    "tests/test_ui.py": "13da5a45918c141ba867743ee6d989cd8c92c634dd98e94987ebe93a55447e68",
+    "tests/test_ui.py": "2429073f617a2a85a7c03626038351cdbc2efb45464254187becd4cbd0ddb251",
     "tests/test_updater.py": "f80ebd180655f8a314ddc6995cef5d22f7590bd8211906a486945d2c1eec5abf",
+    "tests/test_windows_integration.py": "b13b51c2bfc7fcaa4a5668a9139b6894951ba3474ccf28ba3b7d011dc862ddcc",
+    "tools/launch.py": "5773be583c2367f5480d2c167ff288e6393737669193941ce4d454225f9f491b",
     "tools/package_release.py": "3c91914aa85d0e2ae383cccdb662e2e2a5bc12a777ddd825c7e82ca415306de6",
+    "tools/windows_integration.py": "37c048bd83df1890cfdeda3d5ec0b2137c776fb35699c4f070703a80537c3373",
     "updater.py": "d635d797867055b08431bcafa7e9c0c8c13d5cce9e63d53e5999fa97d167bd18"
   }
 }
