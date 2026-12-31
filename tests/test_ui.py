@@ -5,7 +5,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from app import App, NAV_ITEMS
+from app import App, NAV_ITEMS, BG, PANEL, rounded_image
+from core import Message
 
 
 class WindowTest(unittest.TestCase):
@@ -79,6 +80,68 @@ class WindowTest(unittest.TestCase):
         self.assertEqual(self.app.vars['theme'].get(),'clean')
         self.assertTrue(self.app.apply(silent=True))
         self.assertEqual(self.app.cfg['theme'],'clean')
+
+
+    def test_chat_preview_and_manual_output(self):
+        a=self.app
+        self.assertIn('disabled',a.show_message_button.state())
+        first=Message('FirstViewer','Привет, стример!')
+        a.state.add(first);a.tick()
+        self.assertEqual(a.preview_user.get(),first.user)
+        self.assertEqual(a.preview_text.get('1.0','end-1c'),first.text)
+        self.assertNotIn('disabled',a.show_message_button.state())
+        a.show_message_button.invoke()
+        self.assertEqual(a.state.payload()['message']['id'],first.id)
+        second=Message('SecondViewer','Длинное сообщение ' * 35)
+        a.state.add(second);a.tick()
+        # A new incoming message must not steal the selected message.
+        self.assertEqual(a.preview_user.get(),first.user)
+        a.listbox.selection_clear(0,'end');a.listbox.selection_set(0)
+        a.update_message_preview()
+        self.assertEqual(a.preview_user.get(),second.user)
+        self.assertEqual(a.preview_text.get('1.0','end-1c'),second.text)
+        a.state.remove(mid=second.id);a.tick()
+        self.assertIn('disabled',a.show_message_button.state())
+        a.state.clear_chat();a.tick()
+        self.assertEqual(a.preview_user.get(),'')
+        self.assertIn('disabled',a.show_message_button.state())
+
+    def test_rounded_theme_assets_and_styles(self):
+        from tkinter import ttk
+        style=ttk.Style(self.root)
+        for name in ('Card.TFrame','SideCard.TFrame','TButton','Accent.TButton','TEntry','TCombobox','Selected.Nav.TButton'):
+            self.assertRegex(style.layout(name)[0][0],r'(surface|Round\.)')
+        asset=rounded_image(self.root,PANEL,13,matte=BG)
+        self.assertEqual(tuple(asset.get(0,0)),tuple(int(BG[i:i+2],16) for i in (1,3,5)))
+        self.assertEqual(tuple(asset.get(15,15)),tuple(int(PANEL[i:i+2],16) for i in (1,3,5)))
+
+    def test_long_status_text_does_not_expand_layout(self):
+        a=self.app
+        self.root.geometry('%dx%d'%self.root.minsize());self.root.update()
+        a.chat_status.set('Чат: Ошибка подключения. ' * 35)
+        a.mic_status.set('Не удалось получить устройство. ' * 35)
+        a.heard.set('Длинная распознанная фраза. ' * 35)
+        a.match_status.set('Длинное совпадение. ' * 35)
+        self.root.update()
+        self.assertTrue(a.match_line.get().endswith('…'))
+        self.assertTrue(a.heard_line.get().endswith('…'))
+        self.assertLessEqual(a._status_font.measure(a.match_line.get()),690)
+        self.assertLessEqual(a._status_font.measure(a.heard_line.get()),290)
+        if self.root.winfo_viewable():
+            self.assertGreaterEqual(a.pages['home'].winfo_height(),a.pages['home'].winfo_reqheight())
+
+
+    def test_live_status_and_release_note_format(self):
+        a=self.app
+        a.chat_status.set('Чат подключён: #test')
+        self.assertEqual(a.live_label.cget('text'),'В сети')
+        a.chat_status.set('Чат: Ошибка. Повтор через 5 с.')
+        self.assertEqual(a.live_label.cget('text'),'Переподключение')
+        a.chat_status.set('Чат отключён')
+        self.assertEqual(a.live_label.cget('text'),'Не в сети')
+        a.set_notes('# История обновлений\n## Новая версия\n- Пункт')
+        self.assertEqual(a.release_notes.get('1.0','end-1c'),'Новая версия\n• Пункт\n')
+        self.assertIn('heading',a.release_notes.tag_names('1.0'))
 
 
 if __name__ == '__main__':
