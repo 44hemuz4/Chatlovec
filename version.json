@@ -33,7 +33,7 @@
     "tests/test_shutdown.py": "a3de3f1280425852381ebe92554f70f6efcd0db2a6afd40dbc8087ef6d64cf83",
     "tests/test_ui.py": "2429073f617a2a85a7c03626038351cdbc2efb45464254187becd4cbd0ddb251",
     "tests/test_updater.py": "f80ebd180655f8a314ddc6995cef5d22f7590bd8211906a486945d2c1eec5abf",
-    "tests/test_windows_integration.py": "b13b51c2bfc7fcaa4a5668a9139b6894951ba3474ccf28ba3b7d011dc862ddcc",
+    "tests/test_windows_integration.py": "15ce388e93fb2c491c5261ebf6e2e0ced5d56cdf30a278107d35dc41a35d0f55",
     "tools/launch.py": "5773be583c2367f5480d2c167ff288e6393737669193941ce4d454225f9f491b",
     "tools/package_release.py": "3c91914aa85d0e2ae383cccdb662e2e2a5bc12a777ddd825c7e82ca415306de6",
     "tools/windows_integration.py": "37c048bd83df1890cfdeda3d5ec0b2137c776fb35699c4f070703a80537c3373",

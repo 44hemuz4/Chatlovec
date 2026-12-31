@@ -23,7 +23,7 @@ class Integration(unittest.TestCase):
             exe=root/".venv"/"Scripts"/"pythonw.exe"
             exe.parent.mkdir(parents=True)
             shutil.copyfile(sys.executable,exe)
-        return root
+        return root.resolve()
 
     def test_icon_contains_small_and_large_sizes(self):
         raw=w.ICON_PATH.read_bytes()
