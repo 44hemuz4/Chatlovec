@@ -4,8 +4,6 @@ import os
 import queue
 import re
 import shutil
-import struct
-import zlib
 import threading
 import time
 import tkinter as tk
@@ -16,74 +14,50 @@ from core import ChatState,Message,TwitchClient,OverlayServer
 from speech import Speech
 from setup_model import install_model, model_ready, SOURCES, ARCHIVE
 import updater
-try:
-    from assets.glass import GlassRenderer
-except ImportError:
-    GlassRenderer=None  # START installs Pillow; keep a usable fallback for recovery.
+from assets.glass import ThemeAssets, png_image as _png_image, rgb as _rgb, ui_scale
 
 ROOT=Path(__file__).resolve().parent
 SETTINGS=ROOT/'settings.json'
 DEFAULT={'channel':'','device':'','duration':7,'threshold':82,'age':90,'theme':'neon','size':100,'position':'bottom-left','cooldown':4,'gate':120,'emotes':True,'hotkey':True,'low_priority':True,'ui_theme':'dark'}
 # Midnight Glass — two accessible, original glass-inspired palettes.
-PALETTES={
-    'dark': dict(BG='#203C75',PANEL='#294779',SIDEBAR='#203C75',FIELD='#162C50',
-                 TEXT='#F6F9FF',MUTED='#CFDEF2',ACC='#DFEBFC',MINT='#86D9B6',SAND='#F2CD95',
-                 HOVER='#2A3B55',SELECTED='#344B6C',DISABLED='#92A4BE',DARK_TEXT='#142440',
-                 DIVIDER='#354761',EDGE='#526783',FOCUS='#91BAF8',ACC_HOVER='#D6E6FF',ACC_DOWN='#9DBEEC'),
-    'light': dict(BG='#CBD9EB',PANEL='#E8F0FA',SIDEBAR='#CBD9EB',FIELD='#DFE8F4',
-                  TEXT='#182D49',MUTED='#4B617D',ACC='#234A83',MINT='#216F57',SAND='#88571E',
-                  HOVER='#D8E6F7',SELECTED='#C9DCF3',DISABLED='#667A92',DARK_TEXT='#FFFFFF',
-                  DIVIDER='#C9D8EA',EDGE='#FFFFFF',FOCUS='#3167A6',ACC_HOVER='#315D9C',ACC_DOWN='#193A6B'),
-}
+PALETTES={'dark': {'BG': '#141414',
+          'PANEL': '#262626',
+          'SIDEBAR': '#202020',
+          'FIELD': '#191919',
+          'TEXT': '#F5F5F5',
+          'MUTED': '#BABABA',
+          'ACC': '#2563EB',
+          'MINT': '#E5E5E5',
+          'SAND': '#D1D1D1',
+          'HOVER': '#333333',
+          'SELECTED': '#414141',
+          'DISABLED': '#888888',
+          'DARK_TEXT': '#FFFFFF',
+          'DIVIDER': '#3A3A3A',
+          'EDGE': '#696969',
+          'FOCUS': '#BDBDBD',
+          'ACC_HOVER': '#1D4ED8',
+          'ACC_DOWN': '#1E40AF'},
+ 'light': {'BG': '#ECECEC',
+           'PANEL': '#F9F9F9',
+           'SIDEBAR': '#ECECEC',
+           'FIELD': '#EDEDED',
+           'TEXT': '#1A1A1A',
+           'MUTED': '#585858',
+           'ACC': '#2563EB',
+           'MINT': '#303030',
+           'SAND': '#454545',
+           'HOVER': '#E4E4E4',
+           'SELECTED': '#D5D5D5',
+           'DISABLED': '#858585',
+           'DARK_TEXT': '#FFFFFF',
+           'DIVIDER': '#D2D2D2',
+           'EDGE': '#FFFFFF',
+           'FOCUS': '#626262',
+           'ACC_HOVER': '#1D4ED8',
+           'ACC_DOWN': '#1E40AF'}}
 globals().update(PALETTES['dark'])
 NAV_ITEMS=(('home','Эфир'),('config','Настройки'),('test','Проверка'),('updates','Обновления'))
-
-def _rgb(color):
-    return tuple(int(color[i:i+2],16) for i in (1,3,5))
-
-def _png_image(root,width,height,pixel):
-    """Small RGBA theme assets, generated once. No external image library."""
-    def chunk(name,data):
-        return struct.pack('>I',len(data))+name+data+struct.pack('>I',zlib.crc32(name+data)&0xffffffff)
-    rows=[]
-    for y in range(height):
-        row=bytearray([0])
-        for x in range(width): row.extend(pixel(x,y))
-        rows.append(row)
-    data=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',width,height,8,6,0,0,0))
-    data+=chunk(b'IDAT',zlib.compress(b''.join(rows)))+chunk(b'IEND',b'')
-    return tk.PhotoImage(master=root,data=data,format='png')
-
-def rounded_image(root,color,radius,outline=None,matte=None,glass=False):
-    """Nine-slice source with antialiased corners and optional focus outline."""
-    size=radius*2+5
-    main=_rgb(color)
-    edge=_rgb(outline) if outline else main
-    background=_rgb(matte or BG)
-    def pixel(x,y):
-        dx=max(radius-x-.5,0,x+.5-(size-radius))
-        dy=max(radius-y-.5,0,y+.5-(size-radius))
-        distance=(dx*dx+dy*dy)**.5
-        alpha=round(255*max(0,min(1,radius+.5-distance)))
-        border=outline and (distance>radius-1.6 or min(x,y,size-x-1,size-y-1)<1)
-        fill=edge if border else main
-        if glass and not outline:
-            # Static glass rim: brighter above, diffuse inner sheen, darker
-            # below. All child widgets sit on the exactly flat middle.
-            inset=min(x+.5,y+.5,size-x-.5,size-y-.5,radius-distance)
-            if inset<7:
-                upper=max(0,min(1,(radius+2-y)/max(1,radius)))
-                rim=_rgb(EDGE)
-                fine=(.85+.15*upper)*max(0,min(1,(1.4-inset)/.9))
-                diffuse=(.13+.14*upper)*max(0,1-inset/7)**2
-                strength=max(fine,diffuse)
-                fill=tuple(round(c+(h-c)*strength) for c,h in zip(main,rim))
-            if y>=size-7 and inset>=1.4:
-                shade=.12*max(0,(7-(size-y))/7)
-                fill=tuple(round(c+(h-c)*shade) for c,h in zip(fill,background))
-        return (*(round((c*alpha+b*(255-alpha))/255) for c,b in zip(fill,background)),255)
-    return _png_image(root,size,size,pixel)
-
 
 def priority():
     if os.name=='nt':
@@ -156,7 +130,6 @@ class App:
         self.heard=tk.StringVar(value='—');self.match_status=tk.StringVar(value='Пока ничего не выведено')
         self.login=tk.StringVar();self.token=tk.StringVar();self.test_text=tk.StringVar(value='Когда уже апнешь титана')
         self.build();self.refresh_devices();self.apply(silent=True)
-        self.glass=GlassRenderer(root,self.ui_theme,PALETTES[self.ui_theme]) if GlassRenderer else None
         root.deiconify()
         self.root.protocol('WM_DELETE_WINDOW',self.close)
         self.schedule_tick(120)
@@ -176,13 +149,14 @@ class App:
         self._ui_images=[]
         # DPI-scaled radius; the images are built once and stretched only in
         # their flat centers. Native ttk controls retain keyboard/focus behavior.
-        scale=max(1.0,float(self.root.tk.call('tk','scaling'))/(4/3))
+        scale=ui_scale(self.root)
+        self.theme_assets=ThemeAssets(self.root,PALETTES[self.ui_theme])
         card_r=max(18,round(24*scale)); control_r=max(10,round(14*scale))
         def element(name,color,radius,states=(),matte=BG):
-            normal=rounded_image(self.root,color,radius,matte=matte,glass=color!=matte);self._ui_images.append(normal)
+            normal=self.theme_assets.rounded(color,radius,matte=matte,glass=color!=matte);self._ui_images.append(normal)
             variants=[]
             for spec,fill,outline in states:
-                img=rounded_image(self.root,fill,radius,outline,matte,glass=True);self._ui_images.append(img)
+                img=self.theme_assets.rounded(fill,radius,outline,matte,glass=True);self._ui_images.append(img)
                 variants.append((*spec,img))
             s.element_create(name,'image',normal,*variants,border=radius,padding=0,sticky='nsew')
             return name
@@ -226,8 +200,14 @@ class App:
         button('TButton',PANEL,HOVER,TEXT,SELECTED,SELECTED)
         button('Accent.TButton',PANEL,ACC,DARK_TEXT,ACC_HOVER,ACC_DOWN,padding=(12,9),font=('Segoe UI',11))
         button('PageAccent.TButton',BG,ACC,DARK_TEXT,ACC_HOVER,ACC_DOWN,padding=(12,9),font=('Segoe UI',11))
-        button('Nav.TButton',SIDEBAR,SIDEBAR,MUTED,HOVER,SELECTED,padding=(15,10),font=('Segoe UI',11))
-        button('Selected.Nav.TButton',SIDEBAR,SELECTED,TEXT,HOVER,SELECTED,padding=(15,10),font=('Segoe UI',11))
+        for style,selected in (('Nav.TButton',False),('Selected.Nav.TButton',True)):
+            normal=self.theme_assets.navigation(SIDEBAR,selected)
+            hover=self.theme_assets.navigation(HOVER,selected)
+            focus=self.theme_assets.navigation(SIDEBAR,selected,True)
+            name=style+'.underline'
+            s.element_create(name,'image',normal,('focus',focus),('active',hover),border=3,sticky='nsew')
+            s.layout(style,[(name,{'sticky':'nsew','children':[('Button.padding',{'sticky':'nsew','children':[('Button.label',{'sticky':'nsew'})]})]})])
+            s.configure(style,background=SIDEBAR,foreground=TEXT if selected else MUTED,padding=(15,10),font=('Segoe UI',11))
         button('Theme.TButton',BG,SIDEBAR,TEXT,HOVER,SELECTED,padding=(12,8))
 
         name=element('Round.Entry.field',FIELD,control_r,(
@@ -261,7 +241,7 @@ class App:
               selectbackground=[('readonly',FIELD)],selectforeground=[('readonly',TEXT)])
         check_r=max(3,round(4*scale)); check_size=check_r*2+9
         def checkbox(selected):
-            fill=_rgb(ACC if selected else FIELD);background=_rgb(PANEL);mark=_rgb(DARK_TEXT)
+            fill=_rgb(TEXT if selected else FIELD);background=_rgb(PANEL);mark=_rgb(BG)
             def distance(x,y,ax,ay,bx,by):
                 vx,vy=bx-ax,by-ay
                 t=max(0,min(1,((x-ax)*vx+(y-ay)*vy)/(vx*vx+vy*vy)))
@@ -391,8 +371,7 @@ class App:
         return label
 
     def _nav_style(self,button,style):
-        if getattr(self,'glass',None):self.glass.select_tab_style(button,style)
-        else:button.configure(style=style)
+        button.configure(style=style)
 
     def show_page(self,key):
         previous=getattr(self,'active_page',None)
@@ -413,7 +392,6 @@ class App:
             self.live_label.pack(side='right',anchor='e')
             self.sync_chat()
         else: self.live_label.pack_forget()
-        if getattr(self,'glass',None): self.glass.request(now=True)
 
     def build(self):
         # Reference: flat text navigation, fine underline, open background.
@@ -992,7 +970,6 @@ class App:
         self.state.hide()
         deadline=time.monotonic()+4
         try:
-            if getattr(self,'glass',None): self.glass.close()
             self.root.withdraw()
             for task in self.root.tk.call('after','info'):
                 self.root.after_cancel(task)

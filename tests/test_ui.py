@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from app import App, NAV_ITEMS, BG, PANEL, rounded_image
+from app import App, NAV_ITEMS, BG, PANEL
 from core import Message
 
 
@@ -38,9 +38,6 @@ class WindowTest(unittest.TestCase):
         self.devices = patch.object(App, 'refresh_devices', lambda self: None)
         self.devices.start()
         self.addCleanup(self.devices.stop)
-        # Native widget behavior is independent of the compositing layer.
-        self.renderer=patch('app.GlassRenderer',None);self.renderer.start()
-        self.addCleanup(self.renderer.stop)
         with patch.dict('app.DEFAULT',{'hotkey':False}), patch.object(App,'check_update',lambda self:None):
             self.app = App(self.root)
         def stop_server():
@@ -174,8 +171,8 @@ class WindowTest(unittest.TestCase):
         from tkinter import ttk
         style=ttk.Style(self.root)
         for name in ('Card.TFrame','SideCard.TFrame','TButton','Accent.TButton','TEntry','TCombobox','Selected.Nav.TButton'):
-            self.assertRegex(style.layout(name)[0][0],r'(surface|Round\.)')
-        asset=rounded_image(self.root,PANEL,13,matte=BG)
+            self.assertRegex(style.layout(name)[0][0],r'(surface|Round\.|underline)')
+        asset=self.app.theme_assets.rounded(PANEL,13,matte=BG)
         self.assertEqual(tuple(asset.get(0,0)),tuple(int(BG[i:i+2],16) for i in (1,3,5)))
         self.assertEqual(tuple(asset.get(15,15)),tuple(int(PANEL[i:i+2],16) for i in (1,3,5)))
 
