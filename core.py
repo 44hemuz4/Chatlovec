@@ -30,6 +30,12 @@ class Message:
     id: str = dataclasses.field(default_factory=lambda: uuid.uuid4().hex)
     at: float = dataclasses.field(default_factory=time.monotonic)
     emotes: str = ''
+    def normalized(self):
+        # Cache only while this bounded history message is alive.
+        cached = getattr(self, "_normalized", None)
+        if cached is None or cached[0] != self.text:
+            cached = self._normalized = (self.text, normalize(self.text))
+        return cached[1]
     def public(self):
         return {k:getattr(self,k) for k in ('user','text','color','badges','id','emotes')}
 
@@ -127,14 +133,21 @@ class ChatState:
         # Snapshot before fuzzy comparisons; keeps OBS polling unblocked.
         with self.lock:
             if time.monotonic()-self.last<float(self.settings['cooldown']): return None
-            candidates=[m for m in self.messages if time.monotonic()-m.at<=float(self.settings['age']) and m.id not in self.shown]
+            now,age=time.monotonic(),float(self.settings['age'])
+            shown=set(self.shown)
+            candidates=[m for m in self.messages if now-m.at<=age and m.id not in shown]
             threshold=float(self.settings['threshold'])
         aw=spoken.split()[-45:];a=' '.join(aw);awset=set(aw)
-        ranked=sorted(((_score_words(a,aw,awset,normalize(m.text)),m) for m in candidates),key=lambda p:p[0],reverse=True)
-        if not ranked: return None
-        confidence,msg=ranked[0]
-        if confidence < min(.99,threshold+(.08 if partial else 0)): return None
-        if len(ranked)>1 and confidence-ranked[1][0]<.055: return None
+        # Only the two best scores are needed; ties retain the original order.
+        msg=None;confidence=runner_up=-1.0
+        for candidate in candidates:
+            rank=_score_words(a,aw,awset,candidate.normalized())
+            if rank>confidence:
+                runner_up=confidence;confidence=rank;msg=candidate
+            elif rank>runner_up:
+                runner_up=rank
+        if msg is None or confidence < min(.99,threshold+(.08 if partial else 0)): return None
+        if runner_up>=0 and confidence-runner_up<.055: return None
         with self.lock:
             if time.monotonic()-self.last<float(self.settings['cooldown']) or msg.id in self.shown or not any(m.id==msg.id for m in self.messages): return None
             self.show(msg)

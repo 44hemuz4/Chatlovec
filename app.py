@@ -142,7 +142,10 @@ class App:
         self.chat_status=tk.StringVar(value='Чат отключён');self.mic_status=tk.StringVar(value='Микрофон отключён' if model_ready() else 'Включи распознавание, чтобы скачать модель')
         self.heard=tk.StringVar(value='—');self.match_status=tk.StringVar(value='Пока ничего не выведено')
         self.login=tk.StringVar();self.token=tk.StringVar();self.test_text=tk.StringVar(value='Когда уже апнешь титана')
-        self.build();self.refresh_devices();self.apply(silent=True)
+        self.build();self.apply(silent=True)
+        # Audio enumeration can load native libraries; only do it when the
+        # first window has been painted (or the user clicks refresh).
+        self.root.after(250,self.refresh_devices)
         root.deiconify()
         self.root.protocol('WM_DELETE_WINDOW',self.close)
         self.schedule_tick(120)
@@ -988,6 +991,9 @@ class App:
             self.root.after_cancel(self._tick_job);self._tick_job=None
         if self.closing or not self.poll_updates(): return
         self.poll_model();self.poll_devices();self.poll_shortcut()
+        self.workers=[t for t in self.workers if t.is_alive()]
+        if self.speech and not self.speech.is_alive(): self.speech=None
+        if self.chat and not self.chat.is_alive(): self.chat=None
         latest={}
         for _ in range(100):
             try:key,val=self.events.get_nowait()
@@ -1000,7 +1006,8 @@ class App:
         visible=getattr(self,'active_page',None)=='home' and self.root.state()!='iconic'
         if visible: self.sync_chat()
         active=bool(self.chat and self.chat.is_alive() or self.speech and self.speech.is_alive() or self.model_busy or self.update_busy or self.device_busy or self.shortcut_pending)
-        self.schedule_tick(120 if visible and active else 250 if visible or active else 500)
+        # Handle a burst promptly, otherwise wake less often in idle/minimized mode.
+        self.schedule_tick(40 if not self.events.empty() else 120 if visible and active else 250 if active else 500 if visible else 800)
 
     def close(self):
         if self.closing: return

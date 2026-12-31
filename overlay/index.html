@@ -4,7 +4,7 @@
 body.preview{background:radial-gradient(ellipse at 60% 30%,#222b42,#11141d 65%)}.preview-note{display:none}.preview .preview-note{display:block;color:#a8b1c8;position:absolute;top:24px;left:28px;font-size:14px}
 #anchor{--offset:8px;position:absolute;left:4%;bottom:6%;width:min(720px,92vw);pointer-events:none;transform-origin:bottom left}
 #anchor.bottom-right{left:auto;right:4%;transform-origin:bottom right}#anchor.top-left{--offset:-8px;bottom:auto;top:6%;transform-origin:top left}#anchor.top-right{--offset:-8px;bottom:auto;top:6%;left:auto;right:4%;transform-origin:top right}
-#bubble{opacity:0;transform:translateY(var(--offset));transition:opacity 140ms ease-in,transform 160ms ease-in;padding:24px 28px;background:#151725;border:1px solid #383653;border-left:5px solid #a68aff;border-radius:20px;box-shadow:0 4px 12px #0004;color:#f8f6ff;overflow:hidden}
+#bubble{contain:layout paint;opacity:0;transform:translateY(var(--offset));transition:opacity 140ms ease-in,transform 160ms ease-in;padding:24px 28px;background:#151725;border:1px solid #383653;border-left:5px solid #a68aff;border-radius:20px;box-shadow:0 4px 12px #0004;color:#f8f6ff;overflow:hidden}
 #bubble.on{opacity:1;transform:translateY(0);transition:opacity 210ms ease-out,transform 240ms cubic-bezier(.22,.7,.25,1)}
 #bubble.clean{background:#16191fee;border-color:#353b45;border-left-color:#e4e6eb;box-shadow:none}
 #bubble.stream{background:#202b36;border-color:#394a5d;border-left-color:#42e3c9}
@@ -45,10 +45,14 @@ function fill(m,emotes){
  $('avatar').textContent=Array.from(m.user).slice(0,1).join('').toUpperCase();
  renderText(m,emotes);shown=m;shownEmotes=emotes;
 }
+function clearHidden(){
+ $('msg').replaceChildren();$('name').textContent='';$('avatar').textContent='';
+ shown=null;shownEmotes=null;
+}
 function cancelEnter(){if(frame){cancelAnimationFrame(frame);frame=0;}}
 function enterLatest(){
  const m=latest&&latest.message;
- if(!m){phase='hidden';shown=null;return;}
+ if(!m){phase='hidden';clearHidden();return;}
  fill(m,latest.settings.emotes);phase='entering';
  // Paint the replacement while it is completely hidden, then animate once.
  frame=requestAnimationFrame(()=>{frame=requestAnimationFrame(()=>{
@@ -72,7 +76,7 @@ function draw(d){
  const m=d.message;
  if(!m){
    if(phase==='visible')exit();
-   else {cancelEnter();$('bubble').classList.remove('on');phase='hidden';shown=null;}
+   else {cancelEnter();$('bubble').classList.remove('on');phase='hidden';clearHidden();}
    return;
  }
  if(shown&&shown.id===m.id&&shown.text===m.text){
@@ -84,7 +88,7 @@ function draw(d){
 }
 function failClosed(){
  clearTimeout(exitTimer);exitTimer=0;cancelEnter();
- $('bubble').classList.remove('on');version=-1;shown=null;latest=null;phase='hidden';
+ $('bubble').classList.remove('on');version=-1;clearHidden();latest=null;phase='hidden';
 }
 async function poll(){
  try{

@@ -85,6 +85,11 @@ class Speech(threading.Thread):
         except Exception as e:
             self.status('mic','Ошибка микрофона: '+str(e))
             return
+        finally:
+            # PortAudio callback has ended. Discard buffered PCM immediately.
+            while True:
+                try: self.audio.get_nowait()
+                except queue.Empty: break
         self.status('mic','Микрофон остановлен')
     def emit(self,result,partial):
         self.status('speech',result)

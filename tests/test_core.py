@@ -10,6 +10,14 @@ class CoreTests(unittest.TestCase):
         self.s.add(m)
         self.assertEqual(self.s.match('Брат, когда уже апнешь титана, спрашивает человек')[0],m)
         self.assertIsNone(self.s.match(m.text))
+    def test_normalized_message_cache_tracks_text_and_is_not_public(self):
+        m=Message('user','Ёжик в тумане')
+        self.assertEqual(m.normalized(),'ежик в тумане')
+        self.assertIs(m.normalized(),m.normalized())
+        m.text='Новое сообщение'
+        self.assertEqual(m.normalized(),'новое сообщение')
+        self.assertNotIn('_normalized',m.public())
+
     def test_mismatch_and_short(self):
         self.s.add(Message('user','Когда уже апнешь титана'))
         self.assertIsNone(self.s.match('Я сегодня играю с друзьями'))

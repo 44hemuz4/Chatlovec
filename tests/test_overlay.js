@@ -39,6 +39,7 @@ advance(90);draw(4,{...message,id:'c',user:'Latest'});advance(89);assert.equal(e
 advance(1);assert.equal(elements.name.textContent,'Latest');assert(!on());
 advance(32);assert(on());
 draw(5,null);assert(!on());advance(180);assert(!on());
+assert.equal(elements.msg.children.length,0);assert.equal(elements.name.textContent,"");
 draw(6,message);draw(7,null);advance(32);assert(!on());
 assert(html.includes('prefers-reduced-motion'));
 console.log('Overlay: safe text, long polling, stable content, fade-out before replacement, latest message and cancellation OK.');
