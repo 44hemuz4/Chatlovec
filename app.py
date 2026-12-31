@@ -19,12 +19,19 @@ import updater
 
 ROOT=Path(__file__).resolve().parent
 SETTINGS=ROOT/'settings.json'
-DEFAULT={'channel':'','device':'','duration':7,'threshold':82,'age':90,'theme':'neon','size':100,'position':'bottom-left','cooldown':4,'gate':120,'emotes':True,'hotkey':True,'low_priority':True}
-# Midnight Ember — общая палитра приложений 4hemuz4.
-BG='#151E23'; PANEL='#243237'; SIDEBAR='#1B282D'; FIELD='#18252A'
-TEXT='#EFF3F2'; MUTED='#B2C2C5'; ACC='#ED806D'; MINT='#61C3B0'; SAND='#E4BB80'
-HOVER='#35484D'; SELECTED='#344B4C'; DISABLED='#91A3A6'; DARK_TEXT='#151E23'
-DIVIDER='#35464C'
+DEFAULT={'channel':'','device':'','duration':7,'threshold':82,'age':90,'theme':'neon','size':100,'position':'bottom-left','cooldown':4,'gate':120,'emotes':True,'hotkey':True,'low_priority':True,'ui_theme':'dark'}
+# Midnight Glass — two accessible, original glass-inspired palettes.
+PALETTES={
+    'dark': dict(BG='#101827',PANEL='#1D2A40',SIDEBAR='#17243A',FIELD='#142034',
+                 TEXT='#F0F5FF',MUTED='#AEBED5',ACC='#B9D5FF',MINT='#86D9B6',SAND='#F2CD95',
+                 HOVER='#2A3B55',SELECTED='#344B6C',DISABLED='#92A4BE',DARK_TEXT='#142440',
+                 DIVIDER='#354761',EDGE='#526783',FOCUS='#91BAF8',ACC_HOVER='#D6E6FF',ACC_DOWN='#9DBEEC'),
+    'light': dict(BG='#E5EDF7',PANEL='#F2F6FC',SIDEBAR='#DDE8F5',FIELD='#E4EDF8',
+                  TEXT='#182D49',MUTED='#4B617D',ACC='#234A83',MINT='#216F57',SAND='#88571E',
+                  HOVER='#D8E6F7',SELECTED='#C9DCF3',DISABLED='#667A92',DARK_TEXT='#FFFFFF',
+                  DIVIDER='#C9D8EA',EDGE='#FFFFFF',FOCUS='#3167A6',ACC_HOVER='#315D9C',ACC_DOWN='#193A6B'),
+}
+globals().update(PALETTES['dark'])
 NAV_ITEMS=(('home','Эфир'),('config','Настройки'),('test','Проверка'),('updates','Обновления'))
 
 def _rgb(color):
@@ -43,12 +50,12 @@ def _png_image(root,width,height,pixel):
     data+=chunk(b'IDAT',zlib.compress(b''.join(rows)))+chunk(b'IEND',b'')
     return tk.PhotoImage(master=root,data=data,format='png')
 
-def rounded_image(root,color,radius,outline=None,matte=BG):
+def rounded_image(root,color,radius,outline=None,matte=None,glass=False):
     """Nine-slice source with antialiased corners and optional focus outline."""
     size=radius*2+5
     main=_rgb(color)
     edge=_rgb(outline) if outline else main
-    background=_rgb(matte)
+    background=_rgb(matte or BG)
     def pixel(x,y):
         dx=max(radius-x-.5,0,x+.5-(size-radius))
         dy=max(radius-y-.5,0,y+.5-(size-radius))
@@ -56,6 +63,20 @@ def rounded_image(root,color,radius,outline=None,matte=BG):
         alpha=round(255*max(0,min(1,radius+.5-distance)))
         border=outline and (distance>radius-1.6 or min(x,y,size-x-1,size-y-1)<1)
         fill=edge if border else main
+        if glass and not outline:
+            # Static glass rim: brighter above, diffuse inner sheen, darker
+            # below. All child widgets sit on the exactly flat middle.
+            inset=min(x+.5,y+.5,size-x-.5,size-y-.5,radius-distance)
+            if inset<7:
+                upper=max(0,min(1,(radius+2-y)/max(1,radius)))
+                rim=_rgb(EDGE)
+                fine=(.85+.15*upper)*max(0,min(1,(1.4-inset)/.9))
+                diffuse=(.13+.14*upper)*max(0,1-inset/7)**2
+                strength=max(fine,diffuse)
+                fill=tuple(round(c+(h-c)*strength) for c,h in zip(main,rim))
+            if y>=size-7 and inset>=1.4:
+                shade=.12*max(0,(7-(size-y))/7)
+                fill=tuple(round(c+(h-c)*shade) for c,h in zip(fill,background))
         return (*(round((c*alpha+b*(255-alpha))/255) for c,b in zip(fill,background)),255)
     return _png_image(root,size,size,pixel)
 
@@ -108,6 +129,10 @@ class App:
             loaded=json.loads(SETTINGS.read_text(encoding='utf-8'))
             self.cfg.update({k:v for k,v in loaded.items() if k in DEFAULT})
         except (OSError,ValueError,TypeError): pass
+        self.ui_theme=self.cfg.get('ui_theme','dark')
+        if self.ui_theme not in PALETTES: self.ui_theme='dark'
+        self.cfg['ui_theme']=self.ui_theme
+        globals().update(PALETTES[self.ui_theme])
         self.state=ChatState();self.events=queue.Queue(maxsize=100);self.chat=None;self.speech=None;self.server=None
         self.messages=[];self.last_ids=();self.chat_revision=-1;self.hotkey_stop=threading.Event();self._tick_job=None
         self.device_events=queue.SimpleQueue();self.device_busy=False
@@ -120,7 +145,7 @@ class App:
             except OSError: continue
         if not self.server: raise RuntimeError('Не удалось запустить локальный оверлей: порты 17841–17850 заняты.')
         self.url=f'http://127.0.0.1:{self.server.server_port}/overlay'
-        root.withdraw();root.title(f'ЧатЛовец {self.version}');root.geometry('1120x760');root.minsize(980,710);root.configure(bg=BG)
+        root.withdraw();root.title(f'ЧатЛовец {self.version}');root.geometry('1120x780');root.minsize(980,740);root.configure(bg=BG)
         self.style()
         self.vars={k:(tk.BooleanVar(value=v) if isinstance(v,bool) else tk.StringVar(value=v)) for k,v in self.cfg.items()}
         self.chat_status=tk.StringVar(value='Чат отключён');self.mic_status=tk.StringVar(value='Микрофон отключён' if model_ready() else 'Включи распознавание, чтобы скачать модель')
@@ -146,12 +171,12 @@ class App:
         # DPI-scaled radius; the images are built once and stretched only in
         # their flat centers. Native ttk controls retain keyboard/focus behavior.
         scale=max(1.0,float(self.root.tk.call('tk','scaling'))/(4/3))
-        card_r=max(10,round(13*scale)); control_r=max(7,round(9*scale))
+        card_r=max(18,round(24*scale)); control_r=max(10,round(14*scale))
         def element(name,color,radius,states=(),matte=BG):
-            normal=rounded_image(self.root,color,radius,matte=matte);self._ui_images.append(normal)
+            normal=rounded_image(self.root,color,radius,matte=matte,glass=color!=matte);self._ui_images.append(normal)
             variants=[]
             for spec,fill,outline in states:
-                img=rounded_image(self.root,fill,radius,outline,matte);self._ui_images.append(img)
+                img=rounded_image(self.root,fill,radius,outline,matte,glass=True);self._ui_images.append(img)
                 variants.append((*spec,img))
             s.element_create(name,'image',normal,*variants,border=radius,padding=0,sticky='nsew')
             return name
@@ -172,9 +197,9 @@ class App:
             ('FieldMuted.TLabel',FIELD,MUTED),('Sidebar.TLabel',SIDEBAR,TEXT),
             ('SidebarMuted.TLabel',SIDEBAR,MUTED)):
             s.configure(name,background=bg,foreground=fg)
-        s.configure('PageTitle.TLabel',background=BG,foreground=TEXT,font=('Segoe UI',19,'bold'))
+        s.configure('PageTitle.TLabel',background=BG,foreground=TEXT,font=('Segoe UI',24,'bold'))
         s.configure('Section.TLabel',background=PANEL,foreground=TEXT,font=('Segoe UI',13,'bold'))
-        s.configure('Brand.TLabel',background=BG,foreground=ACC,font=('Segoe UI',14,'bold'))
+        s.configure('Brand.TLabel',background=BG,foreground=TEXT,font=('Segoe UI',16,'bold'))
         s.configure('Author.TLabel',background=BG,foreground=MUTED,font=('Segoe UI',10))
         s.configure('User.TLabel',background=PANEL,foreground=MINT,font=('Segoe UI',11,'bold'))
         s.configure('TSeparator',background=DIVIDER)
@@ -182,9 +207,9 @@ class App:
         def button(style,parent,normal,fg,hover,pressed,padding=(11,8),font=('Segoe UI',10),anchor='center'):
             name=element(style+'.surface',normal,control_r,(
                 (('disabled',),FIELD,None),
-                (('pressed',),pressed,MINT),
-                (('focus','active'),hover,MINT),
-                (('focus',),normal,MINT),
+                (('pressed',),pressed,FOCUS),
+                (('focus','active'),hover,FOCUS),
+                (('focus',),normal,FOCUS),
                 (('active',),hover,None),
             ),matte=parent)
             s.layout(style,[(name,{'sticky':'nsew','children':[
@@ -193,13 +218,14 @@ class App:
             s.configure(style,background=parent,foreground=fg,padding=padding,font=font,anchor=anchor)
             s.map(style,foreground=[('disabled',DISABLED)],background=[('disabled',parent),('active',parent),('pressed',parent),('focus',parent)])
         button('TButton',PANEL,HOVER,TEXT,SELECTED,SELECTED)
-        button('Accent.TButton',PANEL,ACC,DARK_TEXT,'#F39886','#D86D5C',padding=(12,9),font=('Segoe UI',11,'bold'))
-        button('PageAccent.TButton',BG,ACC,DARK_TEXT,'#F39886','#D86D5C',padding=(12,9),font=('Segoe UI',11,'bold'))
-        button('Nav.TButton',SIDEBAR,SIDEBAR,MUTED,HOVER,SELECTED,padding=(11,10),font=('Segoe UI',11),anchor='w')
-        button('Selected.Nav.TButton',SIDEBAR,SELECTED,MINT,HOVER,SELECTED,padding=(11,10),font=('Segoe UI',11),anchor='w')
+        button('Accent.TButton',PANEL,ACC,DARK_TEXT,ACC_HOVER,ACC_DOWN,padding=(12,9),font=('Segoe UI',11,'bold'))
+        button('PageAccent.TButton',BG,ACC,DARK_TEXT,ACC_HOVER,ACC_DOWN,padding=(12,9),font=('Segoe UI',11,'bold'))
+        button('Nav.TButton',SIDEBAR,SIDEBAR,MUTED,HOVER,SELECTED,padding=(15,10),font=('Segoe UI',11))
+        button('Selected.Nav.TButton',SIDEBAR,SELECTED,TEXT,HOVER,SELECTED,padding=(15,10),font=('Segoe UI',11,'bold'))
+        button('Theme.TButton',BG,SIDEBAR,TEXT,HOVER,SELECTED,padding=(12,8))
 
         name=element('Round.Entry.field',FIELD,control_r,(
-            (('focus',),FIELD,MINT),),matte=PANEL)
+            (('focus',),FIELD,FOCUS),),matte=PANEL)
         s.layout('TEntry',[(name,{'sticky':'nsew','children':[
             ('Entry.padding',{'sticky':'nsew','children':[('Entry.textarea',{'sticky':'nsew'})]})
         ]})])
@@ -218,7 +244,7 @@ class App:
         self._ui_images.append(arrow)
         s.element_create('Round.Combobox.downarrow','image',arrow,sticky='')
         name=element('Round.Combobox.field',FIELD,control_r,(
-            (('focus',),FIELD,MINT),),matte=PANEL)
+            (('focus',),FIELD,FOCUS),),matte=PANEL)
         s.layout('TCombobox',[(name,{'sticky':'nsew','children':[
             ('Round.Combobox.downarrow',{'side':'right','sticky':'ns'}),
             ('Combobox.padding',{'sticky':'nsew','children':[('Combobox.textarea',{'sticky':'nsew'})]})
@@ -229,7 +255,7 @@ class App:
               selectbackground=[('readonly',FIELD)],selectforeground=[('readonly',TEXT)])
         check_r=max(3,round(4*scale)); check_size=check_r*2+9
         def checkbox(selected):
-            fill=_rgb(MINT if selected else FIELD);background=_rgb(PANEL);mark=_rgb(DARK_TEXT)
+            fill=_rgb(ACC if selected else FIELD);background=_rgb(PANEL);mark=_rgb(DARK_TEXT)
             def distance(x,y,ax,ay,bx,by):
                 vx,vy=bx-ax,by-ay
                 t=max(0,min(1,((x-ax)*vx+(y-ay)*vy)/(vx*vx+vy*vy)))
@@ -242,6 +268,8 @@ class App:
                 dy=max(check_r-y-.5,0,y+.5-(check_size-check_r))
                 alpha=max(0,min(1,check_r+.5-(dx*dx+dy*dy)**.5))
                 color=tuple(round(c*alpha+b*(1-alpha)) for c,b in zip(fill,background))
+                if not selected and alpha>.5 and min(x,y,check_size-x-1,check_size-y-1,check_r-(dx*dx+dy*dy)**.5)<1.2:
+                    color=_rgb(FOCUS)
                 if selected:
                     q=x/check_size*16;r=y/check_size*16
                     d=min(distance(q,r,4,8,7,11),distance(q,r,7,11,12,5))
@@ -270,7 +298,7 @@ class App:
         self.root.option_add('*TCombobox*Listbox.selectBackground',SELECTED)
         self.root.option_add('*TCombobox*Listbox.selectForeground',TEXT)
 
-    def panel(self,parent,padding=14):
+    def panel(self,parent,padding=19):
         return ttk.Frame(parent,style='Card.TFrame',padding=padding)
 
     def section(self,parent,text):
@@ -377,27 +405,28 @@ class App:
         else: self.live_label.pack_forget()
 
     def build(self):
-        # Shared top bar, then inset sidebar and page content on one grid.
-        self.root.columnconfigure(1,weight=1)
+        # Spacious top navigation; no sidebar or unnecessary decorative chrome.
+        self.root.columnconfigure(0,weight=1)
         self.root.rowconfigure(2,weight=1)
-        header=ttk.Frame(self.root,padding=(2,0))
-        header.grid(row=0,column=0,columnspan=2,sticky='ew',padx=18,pady=(10,10))
+        header=ttk.Frame(self.root)
+        header.grid(row=0,column=0,sticky='ew',padx=24,pady=(19,12))
         ttk.Label(header,text='ЧатЛовец',style='Brand.TLabel').pack(side='left')
-        ttk.Label(header,text='4hemuz4',style='Author.TLabel').pack(side='right')
-        tk.Frame(self.root,bg=DIVIDER,height=1).grid(row=1,column=0,columnspan=2,sticky='ew',padx=18)
-
-        sidebar=ttk.Frame(self.root,style='SideCard.TFrame',padding=(9,9,9,12))
-        sidebar.grid(row=2,column=0,sticky='ns',padx=(18,12),pady=(12,16))
+        ttk.Label(header,text='4hemuz4  ·  v'+self.version,style='Author.TLabel').pack(side='left',padx=14)
+        self.theme_button=ttk.Button(header,text='Светлая тема' if self.ui_theme=='dark' else 'Тёмная тема',
+                                     style='Theme.TButton',command=self.change_ui_theme)
+        self.theme_button.pack(side='right')
+        nav=ttk.Frame(self.root,style='SideCard.TFrame',padding=6)
+        nav.grid(row=1,column=0,sticky='ew',padx=24,pady=(0,12))
         self.nav_buttons={}
-        for key,label in NAV_ITEMS:
-            button=ttk.Button(sidebar,text=label,style='Nav.TButton',width=12,
+        for i,(key,label) in enumerate(NAV_ITEMS):
+            nav.columnconfigure(i,weight=1,uniform='tabs')
+            button=ttk.Button(nav,text=label,style='Nav.TButton',
                               command=lambda key=key:self.show_page(key))
-            button.pack(fill='x',pady=(0,4))
+            button.grid(row=0,column=i,sticky='ew',padx=3)
             self.nav_buttons[key]=button
-        ttk.Label(sidebar,text='v'+self.version,style='SidebarMuted.TLabel').pack(side='bottom',anchor='w',padx=10)
 
         main=ttk.Frame(self.root)
-        main.grid(row=2,column=1,sticky='nsew',padx=(0,18),pady=(12,16))
+        main.grid(row=2,column=0,sticky='nsew',padx=24,pady=(0,20))
         self.page_title=tk.StringVar()
         page_header=ttk.Frame(main)
         page_header.pack(fill='x',pady=(0,9))
@@ -431,15 +460,27 @@ class App:
         # Measure all pages before hiding them so Windows DPI/font differences
         # can enlarge the minimum window rather than clip the controls.
         self.root.update_idletasks()
-        self.root.minsize(max(980,self.root.winfo_reqwidth()),max(710,self.root.winfo_reqheight()))
+        self.root.minsize(max(980,self.root.winfo_reqwidth()),max(740,self.root.winfo_reqheight()))
         self.show_page('home')
 
+    def change_ui_theme(self):
+        target='light' if self.ui_theme=='dark' else 'dark'
+        if not messagebox.askyesno('Оформление',
+                'Сохранить новую тему и закрыть ЧатЛовец? Открой приложение снова, чтобы применить её. '
+                'Текущие подключения будут остановлены.'):
+            return
+        self.vars['ui_theme'].set(target)
+        if self.apply():
+            self.close()
+        else:
+            self.vars['ui_theme'].set(self.ui_theme)
+
     def build_home(self,home):
-        home.columnconfigure(0,weight=1);home.rowconfigure(0,weight=1)
+        home.columnconfigure(0,weight=3);home.columnconfigure(1,weight=2);home.rowconfigure(0,weight=1)
         # One dominant chat card with a real, selectable message history and
         # a readable preview, rather than a large empty list.
-        card=self.panel(home,padding=(16,12))
-        card.grid(row=0,column=0,sticky='nsew')
+        card=self.panel(home,padding=(21,16))
+        card.grid(row=0,column=0,sticky='nsew',padx=(0,12))
         card.columnconfigure(0,weight=1);card.rowconfigure(1,weight=1)
         head=ttk.Frame(card,style='Panel.TFrame')
         head.grid(row=0,column=0,sticky='ew',pady=(0,8))
@@ -449,17 +490,17 @@ class App:
 
         content=ttk.Frame(card,style='Panel.TFrame')
         content.grid(row=1,column=0,sticky='nsew')
-        content.columnconfigure((0,1),weight=1,uniform='chatcontent')
-        content.rowconfigure(0,weight=1)
+        content.columnconfigure(0,weight=1)
+        content.rowconfigure(0,weight=3);content.rowconfigure(1,weight=1)
         history=ttk.Frame(content,style='Panel.TFrame')
-        history.grid(row=0,column=0,sticky='nsew',padx=(0,12))
+        history.grid(row=0,column=0,sticky='nsew',pady=(0,16))
         history.rowconfigure(1,weight=1);history.columnconfigure(0,weight=1)
         ttk.Label(history,text='Последние сообщения',style='PanelMuted.TLabel').grid(row=0,column=0,sticky='w',pady=(0,6))
         well=ttk.Frame(history,style='Well.TFrame',padding=(8,6))
         well.grid(row=1,column=0,sticky='nsew')
         well.columnconfigure(0,weight=1);well.rowconfigure(0,weight=1)
         self.listbox=tk.Listbox(well,bg=FIELD,fg=TEXT,selectbackground=SELECTED,selectforeground=TEXT,
-                                 borderwidth=0,highlightthickness=1,highlightbackground=FIELD,highlightcolor=MINT,font=('Segoe UI',10),activestyle='none',exportselection=False,width=1,height=3)
+                                 borderwidth=0,highlightthickness=1,highlightbackground=FIELD,highlightcolor=FOCUS,font=('Segoe UI',10),activestyle='none',exportselection=False,width=1,height=3)
         self.listbox.grid(row=0,column=0,sticky='nsew')
         scroll=ttk.Scrollbar(well,command=self.listbox.yview)
         scroll.grid(row=0,column=1,sticky='ns')
@@ -471,7 +512,7 @@ class App:
         self.listbox.bind('<Return>',lambda e:self.manual())
 
         preview=ttk.Frame(content,style='Panel.TFrame')
-        preview.grid(row=0,column=1,sticky='nsew')
+        preview.grid(row=1,column=0,sticky='nsew')
         preview.columnconfigure(0,weight=1);preview.rowconfigure(2,weight=1)
         ttk.Label(preview,text='Выбранное сообщение',style='PanelMuted.TLabel').grid(row=0,column=0,columnspan=2,sticky='w',pady=(0,6))
         self.preview_user=tk.StringVar(value='')
@@ -523,17 +564,17 @@ class App:
         self.match_line=tk.StringVar()
         def sync_match(*_):
             value=self.match_status.get()
-            self.match_line.set(self._short_text(value,690))
+            self.match_line.set(self._short_text(value,420))
         self.match_status.trace_add('write',sync_match);sync_match()
-        result=ttk.Label(card,textvariable=self.match_line,style='PanelMuted.TLabel',wraplength=690)
+        result=ttk.Label(card,textvariable=self.match_line,style='PanelMuted.TLabel',wraplength=420)
         result.grid(row=4,column=0,sticky='w',pady=(7,0))
-        self.full_text_on_hover(result,self.match_status,690)
+        self.full_text_on_hover(result,self.match_status,420)
 
         connections=ttk.Frame(home)
-        connections.grid(row=1,column=0,sticky='ew',pady=10)
-        connections.columnconfigure((0,1),weight=1,uniform='connections')
-        chat=self.panel(connections,padding=(16,12))
-        chat.grid(row=0,column=0,sticky='nsew',padx=(0,6))
+        connections.grid(row=0,column=1,sticky='nsew')
+        connections.columnconfigure(0,weight=1);connections.rowconfigure(1,weight=1)
+        chat=self.panel(connections,padding=(21,16))
+        chat.grid(row=0,column=0,sticky='nsew',pady=(0,12))
         chat.columnconfigure(1,weight=1)
         self.section(chat,'Подключение Twitch').grid(row=0,column=0,columnspan=2,sticky='w',pady=(0,4))
         self.field(chat,1,'Канал',self.vars['channel'],width=12,pad_y=2)
@@ -545,8 +586,8 @@ class App:
         ttk.Button(actions,text='Подключить',command=self.connect).grid(row=0,column=0,sticky='ew',padx=(0,4))
         ttk.Button(actions,text='Отключить',command=self.disconnect).grid(row=0,column=1,sticky='ew',padx=(4,0))
         self.status_label(chat,self.chat_status,'Чат подключён',300).grid(row=5,column=0,columnspan=2,sticky='w')
-        mic=self.panel(connections,padding=(16,12))
-        mic.grid(row=0,column=1,sticky='nsew',padx=(6,0))
+        mic=self.panel(connections,padding=(21,16))
+        mic.grid(row=1,column=0,sticky='nsew')
         self.section(mic,'Микрофон').pack(anchor='w',pady=(0,8))
         device_row=ttk.Frame(mic,style='Panel.TFrame')
         device_row.pack(fill='x',pady=(0,8))
@@ -556,8 +597,8 @@ class App:
         self.device_refresh.pack(side='left',padx=(6,0))
         mic_actions=ttk.Frame(mic,style='Panel.TFrame')
         mic_actions.pack(fill='x',pady=(0,8))
-        ttk.Button(mic_actions,text='Включить распознавание',command=self.start_mic).pack(side='left',fill='x',expand=True)
-        ttk.Button(mic_actions,text='Остановить',command=self.stop_mic).pack(side='left',padx=(6,0))
+        ttk.Button(mic_actions,text='Включить распознавание',command=self.start_mic).pack(fill='x',pady=(0,6))
+        ttk.Button(mic_actions,text='Остановить',command=self.stop_mic).pack(fill='x')
         self.status_label(mic,self.mic_status,'Микрофон активен',300).pack(anchor='w')
         ttk.Label(mic,text='Распознано',style='PanelMuted.TLabel').pack(anchor='w',pady=(9,2))
         self.heard_line=tk.StringVar()
@@ -569,8 +610,8 @@ class App:
         heard.pack(anchor='w')
         self.full_text_on_hover(heard,self.heard,290)
 
-        obs=self.panel(home,padding=(16,9))
-        obs.grid(row=2,column=0,sticky='ew')
+        obs=self.panel(home,padding=(21,12))
+        obs.grid(row=1,column=0,columnspan=2,sticky='ew',pady=(12,0))
         ttk.Label(obs,text='Источник OBS',style='Panel.TLabel').pack(side='left',padx=(0,12))
         path=ttk.Entry(obs,width=18)
         path.insert(0,self.url);path.configure(state='readonly')

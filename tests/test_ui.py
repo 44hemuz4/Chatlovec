@@ -86,6 +86,23 @@ class WindowTest(unittest.TestCase):
         self.assertEqual(self.app.cfg['theme'],'clean')
 
 
+    def test_theme_selection_persists_and_closes(self):
+        import json
+        import app
+        port=self.app.server.server_port
+        with patch('app.messagebox.askyesno',return_value=True):
+            self.app.theme_button.invoke()
+        self.assertTrue(self.app.closing)
+        self.assertEqual(json.loads(app.SETTINGS.read_text())['ui_theme'],'light')
+        with socket.socket() as sock:
+            self.assertNotEqual(sock.connect_ex(('127.0.0.1',port)),0)
+
+    def test_theme_selection_cancel_does_not_close(self):
+        with patch('app.messagebox.askyesno',return_value=False):
+            self.app.theme_button.invoke()
+        self.assertFalse(self.app.closing)
+        self.assertEqual(self.app.vars['ui_theme'].get(),'dark')
+
     def test_chat_preview_and_manual_output(self):
         a=self.app
         self.assertIn('disabled',a.show_message_button.state())
