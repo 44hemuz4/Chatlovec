@@ -54,19 +54,21 @@ jobs:
           curl --fail --location --retry 3 -o "$runtime/LICENSE-whisper.txt" https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.8.2/LICENSE
           curl --fail --location --retry 3 -o "$runtime/ggml-base-q5_1.bin" https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin
           echo "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898  $runtime/ggml-base-q5_1.bin" | sha256sum -c -
+          test -f "$runtime/whisper.dll"
+          (cd "$runtime" && sha256sum whisper-cli.exe *.dll ggml-base-q5_1.bin > checksums.sha256)
           # OpenAI Whisper weights are MIT licensed.
           printf '%s\n' 'Model: https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-base-q5_1.bin' 'Original weights: https://github.com/openai/whisper (MIT)' > "$runtime/MODEL-SOURCE.txt"
           curl --fail --location --retry 3 -o "$runtime/LICENSE-model.txt" https://raw.githubusercontent.com/openai/whisper/v20250625/LICENSE
           python3 -c 'from pathlib import Path; files=[p for p in Path("dist/ChatLovec-Go").rglob("*") if p.is_file()]; assert sum(p.stat().st_size for p in files) <= 80*1024*1024, "Beta installer unpacked size limit"'
-          (cd dist && zip -qr ChatLovec-Go-preview2-windows-x64.zip ChatLovec-Go)
-          (cd dist && sha256sum ChatLovec-Go-preview2-windows-x64.zip > ChatLovec-Go-preview2-windows-x64.zip.sha256)
-          printf '%s\n' 'Исправлено: Whisper.cpp CPU x64, DLL и компактная многоязычная модель теперь в архиве. SHA-256 проверяется при сборке. Полностью распакуйте архив, сохраните стандартные пути в настройках микрофона.' '' 'ВНИМАНИЕ: экспериментальный pre-release. Распакуйте отдельно, не поверх стабильного приложения; не запускайте старый и новый экземпляры одновременно. RAM/FPS на реальном ПК и интеграция с Windows/OBS не измерены. Обычные автообновления и стабильный релиз не изменены.' > dist/release-notes.md
+          (cd dist && zip -qr ChatLovec-Go-preview3-windows-x64.zip ChatLovec-Go)
+          (cd dist && sha256sum ChatLovec-Go-preview3-windows-x64.zip > ChatLovec-Go-preview3-windows-x64.zip.sha256)
+          printf '%s\n' 'Переустановка модели из панели: повторная загрузка Whisper, DLL и весов с проверкой SHA-256, отмена и сохранение прежних компонентов при ошибке. Если стандартные файлы повреждены или отсутствуют, запуск распознавания предлагает автоматическую установку. Модель включена в архив.' '' 'ВНИМАНИЕ: экспериментальный pre-release. Распакуйте отдельно, не поверх стабильного приложения; не запускайте старый и новый экземпляры одновременно. RAM/FPS на реальном ПК и интеграция с Windows/OBS не измерены. Обычные автообновления и стабильный релиз не изменены.' > dist/release-notes.md
       - name: Publish preview only
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag='go-preview-2'
+          tag='go-preview-3'
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Preview already exists; refusing to overwrite."
             exit 0
@@ -75,4 +77,4 @@ jobs:
             echo "Tag already exists; refusing to overwrite."
             exit 1
           fi
-          gh release create "$tag" --target "$GITHUB_SHA" --prerelease --latest=false --title 'ЧатЛовец — Go Preview 2' --notes-file dist/release-notes.md dist/ChatLovec-Go-preview2-windows-x64.zip dist/ChatLovec-Go-preview2-windows-x64.zip.sha256
+          gh release create "$tag" --target "$GITHUB_SHA" --prerelease --latest=false --title 'ЧатЛовец — Go Preview 3' --notes-file dist/release-notes.md dist/ChatLovec-Go-preview3-windows-x64.zip dist/ChatLovec-Go-preview3-windows-x64.zip.sha256

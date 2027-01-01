@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,6 +21,9 @@ type App struct {
 	chatCancel, micCancel                      context.CancelFunc
 	chatDone, micDone                          chan struct{}
 	devs                                       []Device
+ modelStatus ModelStatus
+ modelCancel context.CancelFunc
+ modelDone chan struct{}
 }
 
 func newApp(root string) *App {
@@ -72,13 +73,14 @@ func (a *App) stop() {
 	if a.micCancel != nil {
 		a.micCancel()
 	}
+ if a.modelCancel!=nil{a.modelCancel()}
 }
 func (a *App) wait() {
 	a.mu.Lock()
-	ch, mi := a.chatDone, a.micDone
+	ch, mi, model := a.chatDone, a.micDone, a.modelDone
 	a.mu.Unlock()
 	end := time.After(8 * time.Second)
-	for _, d := range []chan struct{}{ch, mi} {
+	for _, d := range []chan struct{}{ch, mi, model} {
 		if d != nil {
 			select {
 			case <-d:
@@ -118,16 +120,14 @@ func (a *App) connect(c Settings, login, token string) error {
 	return nil
 }
 func (a *App) startMic(c Settings) error {
-	for _, p := range []string{c.Whisper, c.Model} {
-		if f, e := os.Stat(a.path(p)); e != nil || f.IsDir() {
-			return fmt.Errorf("Не найден %s. Распакуйте весь архив Go Preview 2 (включая assets/whisper) или укажите существующие пути в настройках микрофона.", p)
-		}
-	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.micDone != nil {
-		return errBusy
-	}
+ a.mu.Lock()
+ defer a.mu.Unlock()
+ if a.micDone!=nil||a.modelDone!=nil{return errBusy}
+ if !whisperReady(a.root,c.Whisper,c.Model){
+  if c.Whisper!=whisperExe||c.Model!=whisperModel{return fmt.Errorf("Пользовательские пути Whisper недоступны. Укажите правильные пути или переустановите стандартную модель.")}
+  return a.beginModelsLocked(c)
+ }
+
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	a.micCancel = cancel
@@ -142,19 +142,25 @@ func (a *App) startMic(c Settings) error {
 	}()
 	return nil
 }
-func (a *App) path(p string) string {
-	if filepath.IsAbs(p) {
-		return p
-	}
-	rel := filepath.FromSlash(p)
-	local := filepath.Join(a.root, rel)
-	// Preserve a manually installed runtime/model; use the portable bundle for defaults.
-	if p == defaults().Whisper || p == defaults().Model {
-		if _, e := os.Stat(local); os.IsNotExist(e) {
-			return filepath.Join(a.root, "assets", rel)
-		}
-	}
-	return local
+func (a *App) path(p string) string {return componentPath(a.root,p)}
+
+func (a *App) beginModelsLocked(c Settings) error {
+ if a.micDone!=nil||a.modelDone!=nil{return errBusy}
+ ctx,cancel:=context.WithTimeout(context.Background(),30*time.Minute)
+ done:=make(chan struct{})
+ a.modelCancel=cancel;a.modelDone=done
+ a.modelStatus=ModelStatus{Busy:true,Status:"Подготовка компонентов…"}
+ c.Whisper=whisperExe;c.Model=whisperModel
+ go func(){
+  defer cancel()
+  e:=installWhisper(ctx,a.root,func(s string){a.mu.Lock();a.modelStatus.Status=s;a.mu.Unlock()})
+  a.mu.Lock();defer a.mu.Unlock()
+  if e==nil{e=saveJSON(a.root,"settings-go.json",c);if e==nil{a.state.configure(c)}}
+  a.modelStatus=ModelStatus{Status:"Модель установлена. Нажмите «Распознавать речь»."}
+  if e!=nil{a.modelStatus.Status="Установка не завершена";a.modelStatus.Error=e.Error()}
+  a.modelCancel=nil;a.modelDone=nil;close(done)
+ }()
+ return nil
 }
 func (a *App) handler() http.Handler {
 	mux := http.NewServeMux()
@@ -184,7 +190,7 @@ func (a *App) handler() http.Handler {
 			return
 		}
 		a.mu.Lock()
-		chat, mic, speech, cr, mr := a.chatStatus, a.micStatus, a.speech, a.chatDone != nil, a.micDone != nil
+		chat, mic, speech, cr, mr, models := a.chatStatus, a.micStatus, a.speech, a.chatDone != nil, a.micDone != nil, a.modelStatus
 		a.mu.Unlock()
 		a.state.mu.Lock()
 		cfg, rev := a.state.cfg, a.state.revision
@@ -194,7 +200,7 @@ func (a *App) handler() http.Handler {
 			msgs = append([]Message{}, a.state.messages...)
 		}
 		a.state.mu.Unlock()
-		jsonOut(w, map[string]any{"config": cfg, "revision": rev, "messages": msgs, "chat": chat, "mic": mic, "speech": speech, "chatRunning": cr, "micRunning": mr, "devices": a.devs})
+		jsonOut(w, map[string]any{"config": cfg, "revision": rev, "messages": msgs, "chat": chat, "mic": mic, "speech": speech, "chatRunning": cr, "micRunning": mr, "devices": a.devs,"models":models})
 	})
 	mux.HandleFunc("/api/action", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "POST" || r.Header.Get("X-Stream-Token") != a.token {
@@ -213,10 +219,13 @@ func (a *App) handler() http.Handler {
 		c := validated(v.Config)
 		switch v.Action {
 		case "save":
-			e = saveJSON(a.root, "settings-go.json", c)
-			if e == nil {
-				a.state.configure(c)
-			}
+ a.mu.Lock()
+ if a.modelDone!=nil{e=errBusy}else{e=saveJSON(a.root,"settings-go.json",c);if e==nil{a.state.configure(c)}}
+ a.mu.Unlock()
+ case "reinstall-model":
+ a.mu.Lock();e=a.beginModelsLocked(c);a.mu.Unlock()
+ case "cancel-model":
+ a.mu.Lock();if a.modelCancel!=nil{a.modelCancel()};a.mu.Unlock()
 		case "connect":
 			e = a.connect(c, strings.ToLower(strings.TrimSpace(v.Login)), strings.TrimSpace(v.Token))
 		case "disconnect":
