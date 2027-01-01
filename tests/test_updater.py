@@ -73,4 +73,30 @@ class Updates(unittest.TestCase):
             u.install(root,stage,self.base/'backup')
         self.assertEqual(u.local_version(root),'1.1.0')
         for n,b in self.old.items():self.assertEqual((root/n).read_bytes(),b)
-if __name__=='__main__':unittest.main()
+
+class PreviewUpdates(unittest.TestCase):
+    def test_select_latest_preview(self):
+        def release(n, pre=True):
+            tag=f"go-preview-{n}"; name=f"{u.PREVIEW_DIR}-preview{n}-windows-x64.zip"
+            base=f"https://github.com/{u.REPO}/releases/download/{tag}/"
+            return {"tag_name":tag,"prerelease":pre,"draft":False,"assets":[{"name":name,"browser_download_url":base+name,"size":123},{"name":name+".sha256","browser_download_url":base+name+".sha256","size":100}]}
+        with patch.object(u,"get",return_value=json.dumps([release(1),release(2),release(3,False)]).encode()):
+            result=u.check(channel="beta")
+        self.assertEqual(result[2],"go-preview-2")
+    def test_preview_install_separate(self):
+        with tempfile.TemporaryDirectory() as d:
+            base=__import__('pathlib').Path(d); root=base/"root"; root.mkdir(); work=base/"work"; work.mkdir();stage=work/"stage";stage.mkdir()
+            (root/"app.py").write_text("stable");(root/"settings.json").write_text('{"theme":"dark","token":"private"}')
+            z=base/"preview.zip"
+            with zipfile.ZipFile(z,"w") as a: a.writestr(u.PREVIEW_DIR+"/"+u.PREVIEW,b"MZ"+b"x"*2048)
+            u.unpack_preview(z,stage); (work/"beta.json").write_text('{"tag":"go-preview-1"}')
+            exe=u.install_preview(root,work)
+            self.assertEqual(exe.parent.parent.name,"beta"); self.assertEqual((root/"app.py").read_text(),"stable")
+            self.assertNotIn("token",json.loads((exe.parent/"settings-go.json").read_text()))
+            self.assertEqual(u.install_preview(root,work),exe)
+    def test_preview_traversal(self):
+        with tempfile.TemporaryDirectory() as d:
+            base=__import__('pathlib').Path(d); z=base/"preview.zip"; stage=base/"stage";stage.mkdir()
+            with zipfile.ZipFile(z,"w") as a: a.writestr(u.PREVIEW_DIR+"/assets/../../evil",b"bad")
+            with self.assertRaises(ValueError):u.unpack_preview(z,stage)
+if __name__=="__main__": unittest.main()

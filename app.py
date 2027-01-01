@@ -727,6 +727,11 @@ class App:
         panel.pack(fill='both',expand=True)
         self.section(panel,'Установлена версия '+self.version).pack(anchor='w',pady=(0,10))
         self.update_status=tk.StringVar(value='Проверка при запуске…')
+        self.update_channel=tk.StringVar(value='Стабильный')
+        self.channel_box=ttk.Combobox(panel,textvariable=self.update_channel,values=('Стабильный','Beta (Go)'),state='readonly',width=22)
+        self.channel_box.pack(anchor='w',pady=(0,8))
+        self.channel_box.bind('<<ComboboxSelected>>',lambda _:self.check_update())
+        ttk.Label(panel,text='Beta ставится отдельно; для возврата запусти прежний START.bat.',style='PanelMuted.TLabel',wraplength=560).pack(anchor='w',pady=(0,8))
         ttk.Label(panel,textvariable=self.update_status,style='PanelStatus.TLabel',wraplength=560).pack(anchor='w',pady=(0,12))
         actions=ttk.Frame(panel,style='Panel.TFrame')
         actions.pack(fill='x',pady=(0,16))
@@ -764,18 +769,22 @@ class App:
         self.release_notes.yview_moveto(0)
     def update_controls(self):
         self.check_button.configure(state='disabled' if self.update_busy else 'normal')
+        self.channel_box.configure(state='disabled' if self.update_busy else 'readonly')
         self.install_button.configure(state='normal' if self.update_info and not self.update_busy else 'disabled')
     def check_update(self):
         if self.update_busy or self.closing: return
         self.update_busy=True;self.update_info=None
         self.update_status.set('Проверяем GitHub…');self.update_controls()
+        channel='beta' if self.update_channel.get().startswith('Beta') else 'stable'
         def worker():
-            try: self.update_events.put(('checked',updater.check(stop=self.update_stop)))
+            try: self.update_events.put(('checked',updater.check(stop=self.update_stop,channel=channel)))
             except Exception as e: self.update_events.put(('error',str(e)))
         self.start_worker(worker,'update-check')
     def install_update(self):
         if self.update_busy or not self.update_info: return
-        if not messagebox.askyesno('Обновление',f'Установить версию {self.update_info[2]}? Чат, микрофон и источник OBS ненадолго остановятся. Настройки и модель сохранятся.'): return
+        message=f'Установить версию {self.update_info[2]}? Чат и OBS временно остановятся.'
+        if self.update_info[0]=='beta': message+=' Beta установится в отдельную папку, прежняя версия останется. Whisper и микрофон нужно настроить в Go-версии.'
+        if not messagebox.askyesno('Обновление',message): return
         self.update_busy=True;self.update_controls();self.update_status.set('Скачиваем и проверяем файлы…')
         info=self.update_info
         def worker():
@@ -795,7 +804,7 @@ class App:
                 if value:
                     self.update_status.set('Доступна версия '+value[2]);self.set_notes(value[3] or 'Описание отсутствует.')
                     self.root.title(f'ЧатЛовец {self.version} — доступно {value[2]}')
-                else: self.update_status.set('Установлена актуальная версия')
+                else: self.update_status.set('Нет доступных Beta' if self.update_channel.get().startswith('Beta') else 'Установлена актуальная версия')
             elif kind=='error':
                 self.update_status.set('Ошибка обновления: '+str(value))
             elif kind=='ready':
