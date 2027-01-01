@@ -2,7 +2,7 @@ name: Build and publish Go preview
 on:
   push:
     branches: [go-migration]
-    paths: ['.github/workflows/go-preview.yml']
+    paths: ['.github/workflows/go-preview.yml', 'go-port/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -13,7 +13,7 @@ jobs:
   preview:
     if: github.ref == 'refs/heads/go-migration'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       contents: write
     steps:
@@ -40,15 +40,33 @@ jobs:
           cp ChatLovec-Go.exe dist/ChatLovec-Go/
           cp -r assets dist/ChatLovec-Go/
           cp go-port/README.md dist/ChatLovec-Go/README.md
-          (cd dist && zip -qr ChatLovec-Go-preview1-windows-x64.zip ChatLovec-Go)
-          (cd dist && sha256sum ChatLovec-Go-preview1-windows-x64.zip > ChatLovec-Go-preview1-windows-x64.zip.sha256)
-          printf '%s\n' 'Перенос ядра IRC/TLS, фильтров чата, сопоставления речи и OBS-оверлея. Панель в браузере; Whisper CLI и модель нужно указать отдельно. Горячая клавиша Ctrl+Alt+M. Трей, автозапуск и автоустановка обновлений пока не перенесены. Проверка реального Twitch и микрофона обязательна.' '' 'ВНИМАНИЕ: экспериментальный pre-release. Распакуйте отдельно, не поверх стабильного приложения; не запускайте старый и новый экземпляры одновременно. Модели распознавания не включены. RAM/FPS на реальном ПК и интеграция с Windows/OBS не измерены. Обычные автообновления и стабильный релиз не изменены.' > dist/release-notes.md
+          # Include the upstream CPU-only Windows engine and the multilingual quantized model.
+          # Keep the bundle inside assets/ for compatibility with the existing Beta installer.
+          runtime=dist/ChatLovec-Go/assets/whisper
+          mkdir -p "$runtime"
+          curl --fail --location --retry 3 -o /tmp/whisper-x64.zip https://github.com/ggml-org/whisper.cpp/releases/download/v1.8.2/whisper-bin-x64.zip
+          echo 'b1514ebc099765e39fa37eb780b92a140a94c86bb0b3b3d98226b38825979732  /tmp/whisper-x64.zip' | sha256sum -c -
+          unzip -q /tmp/whisper-x64.zip -d /tmp/whisper-runtime
+          cli="$(find /tmp/whisper-runtime -type f -iname whisper-cli.exe -print -quit)"
+          test -n "$cli"
+          cp "$cli" "$runtime/whisper-cli.exe"
+          find "$(dirname "$cli")" -maxdepth 1 -type f -iname '*.dll' -exec cp '{}' "$runtime/" ';'
+          curl --fail --location --retry 3 -o "$runtime/LICENSE-whisper.txt" https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.8.2/LICENSE
+          curl --fail --location --retry 3 -o "$runtime/ggml-base-q5_1.bin" https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin
+          echo "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898  $runtime/ggml-base-q5_1.bin" | sha256sum -c -
+          # OpenAI Whisper weights are MIT licensed.
+          printf '%s\n' 'Model: https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-base-q5_1.bin' 'Original weights: https://github.com/openai/whisper (MIT)' > "$runtime/MODEL-SOURCE.txt"
+          curl --fail --location --retry 3 -o "$runtime/LICENSE-model.txt" https://raw.githubusercontent.com/openai/whisper/v20250625/LICENSE
+          python3 -c 'from pathlib import Path; files=[p for p in Path("dist/ChatLovec-Go").rglob("*") if p.is_file()]; assert sum(p.stat().st_size for p in files) <= 80*1024*1024, "Beta installer unpacked size limit"'
+          (cd dist && zip -qr ChatLovec-Go-preview2-windows-x64.zip ChatLovec-Go)
+          (cd dist && sha256sum ChatLovec-Go-preview2-windows-x64.zip > ChatLovec-Go-preview2-windows-x64.zip.sha256)
+          printf '%s\n' 'Исправлено: Whisper.cpp CPU x64, DLL и компактная многоязычная модель теперь в архиве. SHA-256 проверяется при сборке. Полностью распакуйте архив, сохраните стандартные пути в настройках микрофона.' '' 'ВНИМАНИЕ: экспериментальный pre-release. Распакуйте отдельно, не поверх стабильного приложения; не запускайте старый и новый экземпляры одновременно. RAM/FPS на реальном ПК и интеграция с Windows/OBS не измерены. Обычные автообновления и стабильный релиз не изменены.' > dist/release-notes.md
       - name: Publish preview only
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag='go-preview-1'
+          tag='go-preview-2'
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Preview already exists; refusing to overwrite."
             exit 0
@@ -57,4 +75,4 @@ jobs:
             echo "Tag already exists; refusing to overwrite."
             exit 1
           fi
-          gh release create "$tag" --target "$GITHUB_SHA" --prerelease --latest=false --title 'ЧатЛовец — Go Preview 1' --notes-file dist/release-notes.md dist/ChatLovec-Go-preview1-windows-x64.zip dist/ChatLovec-Go-preview1-windows-x64.zip.sha256
+          gh release create "$tag" --target "$GITHUB_SHA" --prerelease --latest=false --title 'ЧатЛовец — Go Preview 2' --notes-file dist/release-notes.md dist/ChatLovec-Go-preview2-windows-x64.zip dist/ChatLovec-Go-preview2-windows-x64.zip.sha256

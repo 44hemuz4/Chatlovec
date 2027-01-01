@@ -22,7 +22,7 @@ import (
 //go:embed web/*
 var assets embed.FS
 
-const version = "2.0.0-go-preview"
+const version = "2.0.0-go-preview.2"
 const baseURL = "http://127.0.0.1:17841"
 
 func newID() string {

@@ -120,7 +120,7 @@ func (a *App) connect(c Settings, login, token string) error {
 func (a *App) startMic(c Settings) error {
 	for _, p := range []string{c.Whisper, c.Model} {
 		if f, e := os.Stat(a.path(p)); e != nil || f.IsDir() {
-			return fmt.Errorf("Не найден %s. Требуется whisper.cpp CLI и модель.", p)
+			return fmt.Errorf("Не найден %s. Распакуйте весь архив Go Preview 2 (включая assets/whisper) или укажите существующие пути в настройках микрофона.", p)
 		}
 	}
 	a.mu.Lock()
@@ -146,7 +146,15 @@ func (a *App) path(p string) string {
 	if filepath.IsAbs(p) {
 		return p
 	}
-	return filepath.Join(a.root, filepath.FromSlash(p))
+	rel := filepath.FromSlash(p)
+	local := filepath.Join(a.root, rel)
+	// Preserve a manually installed runtime/model; use the portable bundle for defaults.
+	if p == defaults().Whisper || p == defaults().Model {
+		if _, e := os.Stat(local); os.IsNotExist(e) {
+			return filepath.Join(a.root, "assets", rel)
+		}
+	}
+	return local
 }
 func (a *App) handler() http.Handler {
 	mux := http.NewServeMux()
